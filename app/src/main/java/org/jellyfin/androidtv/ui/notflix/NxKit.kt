@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -112,16 +113,20 @@ fun Modifier.nxRing(focused: Boolean, shape: Shape, width: Dp = 1.5.dp): Modifie
 
 // ---- Basic building blocks ----
 
+/** The N▶TFLIX wordmark. [size] is the visual cap height in sp, matching the old text size. */
 @Composable
-fun NxBrand(size: TextUnit = 26.sp, modifier: Modifier = Modifier) = Text(
-	text = Nx.BRAND,
-	fontFamily = Nx.Bebas,
-	fontSize = size,
-	letterSpacing = 1.sp,
-	color = Nx.Accent,
-	maxLines = 1,
-	modifier = modifier,
-)
+fun NxBrand(size: TextUnit = 26.sp, modifier: Modifier = Modifier) {
+	// The vector's letters fill 56 of its 72 units of height, starting 18.4 units in from the left
+	val height = (size.value * 0.95f).dp
+	androidx.compose.foundation.Image(
+		painter = painterResource(R.drawable.app_logo),
+		contentDescription = Nx.BRAND,
+		modifier = modifier
+			.height(height)
+			.width(height * (252f / 72f))
+			.offset(x = -(height * (18.4f / 72f))),
+	)
+}
 
 @Composable
 fun NxIcon(res: Int, size: Dp = 14.dp, tint: Color = Color.White, modifier: Modifier = Modifier) = Icon(

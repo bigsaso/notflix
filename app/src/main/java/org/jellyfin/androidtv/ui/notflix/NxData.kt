@@ -29,7 +29,7 @@ object NxData {
 	private val api: ApiClient get() = KoinJavaComponent.get(ApiClient::class.java)
 
 	val browseFields = ItemRepository.browseFields
-	val detailFields = ItemRepository.itemFields + setOf(ItemFields.PEOPLE, ItemFields.STUDIOS, ItemFields.GENRES)
+	val detailFields = ItemRepository.itemFields + setOf(ItemFields.PEOPLE, ItemFields.STUDIOS, ItemFields.GENRES, ItemFields.PROVIDER_IDS)
 
 	private suspend fun <T> safe(default: T, block: suspend () -> T): T = withContext(Dispatchers.IO) {
 		try {
@@ -148,6 +148,50 @@ object NxData {
 			imageTypeLimit = 1,
 			limit = 30,
 		).content.items
+	}
+
+	/** Recently watched movies and shows with their TMDB ids, newest first. */
+	suspend fun recentlyWatchedTmdb(limit: Int = 2): List<Pair<BaseItemDto, Int>> = safe(emptyList()) {
+		val fields = browseFields + setOf(ItemFields.PROVIDER_IDS)
+		val recent = api.itemsApi.getItems(
+			recursive = true,
+			includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.EPISODE),
+			sortBy = listOf(ItemSortBy.DATE_PLAYED),
+			sortOrder = listOf(SortOrder.DESCENDING),
+			filters = listOf(ItemFilter.IS_PLAYED),
+			fields = fields,
+			limit = 30,
+		).content.items
+		val picked = mutableListOf<Pair<BaseItemDto, Int>>()
+		val seen = mutableSetOf<UUID>()
+		for (item in recent) {
+			if (picked.size >= limit) break
+			val owner = if (item.type == BaseItemKind.EPISODE) {
+				val seriesId = item.seriesId ?: continue
+				if (!seen.add(seriesId)) continue
+				api.userLibraryApi.getItem(itemId = seriesId).content
+			} else {
+				if (!seen.add(item.id)) continue
+				item
+			}
+			val tmdb = owner.providerIds?.entries?.firstOrNull { it.key.equals("Tmdb", ignoreCase = true) }?.value?.toIntOrNull() ?: continue
+			picked += owner to tmdb
+		}
+		picked
+	}
+
+	fun tmdbIdOf(item: BaseItemDto): Int? =
+		item.providerIds?.entries?.firstOrNull { it.key.equals("Tmdb", ignoreCase = true) }?.value?.toIntOrNull()
+
+	/** Find the library copy of a Seerr title by name, confirmed by its TMDB id. */
+	suspend fun findByTmdb(title: SeerrTitle): BaseItemDto? = safe(null) {
+		api.itemsApi.getItems(
+			searchTerm = title.title,
+			recursive = true,
+			includeItemTypes = listOf(if (title.isTv) BaseItemKind.SERIES else BaseItemKind.MOVIE),
+			fields = setOf(ItemFields.PROVIDER_IDS),
+			limit = 20,
+		).content.items.firstOrNull { tmdbIdOf(it) == title.tmdbId }
 	}
 
 	suspend fun setFavorite(id: UUID, favorite: Boolean): Boolean = safe(false) {

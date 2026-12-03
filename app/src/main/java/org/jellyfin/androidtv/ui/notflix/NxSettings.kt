@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.BuildConfig
 import org.jellyfin.androidtv.ui.base.Text
 import org.jellyfin.androidtv.ui.base.dialog.DialogBase
@@ -63,7 +64,7 @@ private val nxRoutes: Map<String, RouteComposable> = routes + mapOf<String, Rout
 				"then link your account in the plugin settings.",
 		)
 	},
-	NX_SEERR to { _ -> NxInfoSettings("Seerr", "Requesting titles through Seerr is coming in a later version of Notflix.") },
+	NX_SEERR to { _ -> NxSeerrSettings() },
 )
 
 private val categories = listOf(
@@ -245,6 +246,62 @@ private fun NxSubtitleSettings() {
 			router.push(Routes.CUSTOMIZATION_SUBTITLES)
 		}
 		NxSettingRow("OpenSubtitles account", "Connected through your Jellyfin server plugin", value = "Server") {}
+	}
+}
+
+@Composable
+private fun NxSeerrSettings() {
+	val context = LocalContext.current
+	val scope = androidx.compose.runtime.rememberCoroutineScope()
+	var url by remember { mutableStateOf(NxSeerr.url(context)) }
+	var key by remember { mutableStateOf(NxSeerr.apiKey(context)) }
+	var status by remember { mutableStateOf<String?>(null) }
+	var testing by remember { mutableStateOf(false) }
+
+	Column(
+		verticalArrangement = Arrangement.spacedBy(10.dp),
+		modifier = Modifier
+			.fillMaxSize()
+			.verticalScroll(rememberScrollState())
+			.padding(horizontal = 10.dp)
+	) {
+		NxSettingsTitle(
+			"Seerr",
+			"Discover trending titles, get \u201cBecause you watched\u201d picks and request anything that's not in your library.",
+		)
+		NxTextField(label = "Seerr address (e.g. http://192.168.1.10:5055)", value = url, onValueChange = { url = it })
+		NxTextField(label = "API key (Seerr \u2192 Settings \u2192 General)", value = key, onValueChange = { key = it })
+		Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+			NxButton(
+				text = if (testing) "Testing\u2026" else "Save and test",
+				icon = null,
+				accent = true,
+				onClick = {
+					if (testing) return@NxButton
+					NxSeerr.save(context, url, key)
+					testing = true
+					scope.launch {
+						status = try {
+							"Connected as ${NxSeerr.test()}"
+						} catch (error: Exception) {
+							"Couldn't connect: ${error.message ?: "unknown error"}"
+						}
+						testing = false
+					}
+				},
+			)
+			NxButton(
+				text = "Disconnect",
+				icon = null,
+				onClick = {
+					url = ""
+					key = ""
+					NxSeerr.save(context, "", "")
+					status = "Seerr disconnected"
+				},
+			)
+		}
+		status?.let { Text(it, color = if (it.startsWith("Connected")) Color(0xFF6FD69C) else Nx.Faint, fontSize = 11.sp) }
 	}
 }
 

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.data.service.BackgroundService
 import org.jellyfin.androidtv.ui.base.Text
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -51,6 +52,9 @@ fun NxSearchScreen(initialQuery: String?) {
 	var digits by remember { mutableStateOf(false) }
 	var results by remember { mutableStateOf<List<BaseItemDto>?>(null) }
 	var fallback by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
+	var seerrResults by remember { mutableStateOf<List<SeerrTitle>>(emptyList()) }
+	val context = androidx.compose.ui.platform.LocalContext.current
+	val scope = androidx.compose.runtime.rememberCoroutineScope()
 	val firstKey = remember { FocusRequester() }
 
 	LaunchedEffect(Unit) {
@@ -62,10 +66,12 @@ fun NxSearchScreen(initialQuery: String?) {
 	LaunchedEffect(query) {
 		if (query.isBlank()) {
 			results = null
+			seerrResults = emptyList()
 			return@LaunchedEffect
 		}
 		delay(350)
 		results = NxData.search(query.trim())
+		seerrResults = if (NxSeerr.isConfigured(context)) NxSeerr.search(query.trim()).filterNot { it.available } else emptyList()
 	}
 
 	Box(Modifier.fillMaxSize().background(Nx.Bg)) {
@@ -132,7 +138,7 @@ fun NxSearchScreen(initialQuery: String?) {
 				}
 			}
 			Text(
-				"Searches movies and shows on your server",
+				if (NxSeerr.isConfigured(context)) "Searches your server and Seerr" else "Searches movies and shows on your server",
 				color = Nx.Faint,
 				fontSize = 10.5.sp,
 				modifier = Modifier.padding(top = 10.dp),
@@ -160,7 +166,7 @@ fun NxSearchScreen(initialQuery: String?) {
 				contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp, start = 4.dp, end = 4.dp),
 				modifier = Modifier.fillMaxSize(),
 			) {
-				items(if (query.isBlank()) fallback else list.orEmpty(), key = { it.id }) { item ->
+				items(if (query.isBlank()) fallback else list.orEmpty(), key = { it.id.toString() }) { item ->
 					NxPosterCard(
 						item = item,
 						width = 95.dp,
@@ -170,6 +176,20 @@ fun NxSearchScreen(initialQuery: String?) {
 						).joinToString(" · "),
 						onClick = { NxNav.details(item) },
 					)
+				}
+				if (query.isNotBlank() && seerrResults.isNotEmpty()) {
+					item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, key = "seerr-header") {
+						Text(
+							"Not in your library",
+							color = Nx.Text,
+							fontSize = 15.sp,
+							fontWeight = FontWeight.SemiBold,
+							modifier = Modifier.padding(top = 10.dp),
+						)
+					}
+					items(seerrResults, key = { "seerr-${it.mediaType}-${it.tmdbId}" }) { title ->
+						NxSeerrPoster(title, onClick = { scope.launch { NxSeerrNav.open(title) } })
+					}
 				}
 			}
 		}

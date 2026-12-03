@@ -82,6 +82,10 @@ private sealed interface NxDetailTab {
 		override val label = "More Like This"
 	}
 
+	data object Discover : NxDetailTab {
+		override val label = "More to Discover"
+	}
+
 	data object Details : NxDetailTab {
 		override val label = "Details"
 	}
@@ -101,6 +105,7 @@ fun NxDetailScreen(itemId: UUID) {
 	var tab by remember { mutableStateOf<NxDetailTab?>(null) }
 	var episodes by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
 	var similar by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
+	var discover by remember { mutableStateOf<List<SeerrTitle>>(emptyList()) }
 	var favorite by remember { mutableStateOf(false) }
 	var played by remember { mutableStateOf(false) }
 	var status by remember { mutableStateOf<String?>(null) }
@@ -152,6 +157,13 @@ fun NxDetailScreen(itemId: UUID) {
 
 		similar = NxData.similar(series?.id ?: main.id)
 		runCatching { playFocus.requestFocus() }
+
+		// Titles you don't own yet, from Seerr
+		val tmdb = NxData.tmdbIdOf(series ?: main)
+		if (tmdb != null && NxSeerr.isConfigured(context)) {
+			val type = if (series != null) "tv" else "movie"
+			discover = NxSeerr.recommendations(type, tmdb).filterNot { it.available }
+		}
 	}
 
 	// Fetch subtitles automatically when the title has none
@@ -275,7 +287,8 @@ fun NxDetailScreen(itemId: UUID) {
 			}
 
 			// Tabs
-			val tabs = seasons.map { NxDetailTab.Season(it) } + NxDetailTab.MoreLikeThis + NxDetailTab.Details
+			val tabs = seasons.map { NxDetailTab.Season(it) } + NxDetailTab.MoreLikeThis +
+				listOfNotNull(if (discover.isNotEmpty()) NxDetailTab.Discover else null) + NxDetailTab.Details
 			Row(
 				horizontalArrangement = Arrangement.spacedBy(10.dp),
 				modifier = Modifier.padding(start = Nx.Pad - 8.dp, top = 22.dp, bottom = 8.dp),
@@ -331,6 +344,16 @@ fun NxDetailScreen(itemId: UUID) {
 					if (similar.isEmpty()) item { Text("No similar titles found", color = Nx.Faint, fontSize = 12.sp) }
 					items(similar, key = { it.id }) { other ->
 						NxLandscapeCard(other, onClick = { NxNav.details(other) })
+					}
+				}
+
+				NxDetailTab.Discover -> LazyRow(
+					horizontalArrangement = Arrangement.spacedBy(12.dp),
+					contentPadding = PaddingValues(horizontal = Nx.Pad, vertical = 6.dp),
+					modifier = Modifier.padding(bottom = 30.dp),
+				) {
+					items(discover, key = { "${it.mediaType}-${it.tmdbId}" }) { title ->
+						NxSeerrCard(title, onClick = { scope.launch { NxSeerrNav.open(title) } })
 					}
 				}
 

@@ -164,7 +164,7 @@ fun NxProfilesScreen(
 }
 
 @Composable
-private fun NxTextField(
+internal fun NxTextField(
 	label: String,
 	value: String,
 	onValueChange: (String) -> Unit,
@@ -217,7 +217,7 @@ private fun NxTextField(
 			update = { view ->
 				view.isEnabled = enabled
 				view.isFocusable = enabled
-				if (!enabled && view.text.toString() != value) view.setText(value)
+				if (!view.hasFocus() && view.text.toString() != value) view.setText(value)
 			},
 			modifier = Modifier
 				.fillMaxWidth()
@@ -273,7 +273,7 @@ fun NxLoginScreen(viewModel: UserLoginViewModel, onCancel: () -> Unit) {
 				.background(Brush.linearGradient(listOf(Color(0x5517101C), Color(0x000B0B0D))))
 				.padding(horizontal = 50.dp),
 		) {
-			Text(Nx.BRAND, fontFamily = Nx.Bebas, fontSize = 110.sp, lineHeight = 100.sp, color = Nx.Accent, letterSpacing = 3.sp)
+			NxBrand(100.sp)
 			Text(
 				"Your library. Your server. Straight to the big screen.",
 				color = Nx.Muted,

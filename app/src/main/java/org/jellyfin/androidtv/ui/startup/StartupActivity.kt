@@ -89,6 +89,7 @@ class StartupActivity : FragmentActivity() {
 		applyTheme()
 
 		super.onCreate(savedInstanceState)
+		splashShownAt = android.os.SystemClock.elapsedRealtime()
 
 		binding = ActivityStartupBinding.inflate(layoutInflater)
 		binding.background.setContent { AppBackground() }
@@ -107,6 +108,15 @@ class StartupActivity : FragmentActivity() {
 		applyTheme()
 	}
 
+	// Notflix: keep the splash on screen for at least 2 seconds
+	private var splashShownAt = 0L
+
+	private suspend fun waitForSplash() {
+		if (intent.getBooleanExtra(EXTRA_HIDE_SPLASH, false)) return
+		val remaining = 2_000L - (android.os.SystemClock.elapsedRealtime() - splashShownAt)
+		if (remaining > 0) kotlinx.coroutines.delay(remaining)
+	}
+
 	private fun onPermissionsGranted() = sessionRepository.state
 		.flowWithLifecycle(lifecycle, Lifecycle.State.RESUMED)
 		.filter { it == SessionRepositoryState.READY }
@@ -122,12 +132,14 @@ class StartupActivity : FragmentActivity() {
 				Timber.i("CurrentUser changed to ${currentUser?.id} while waiting for startup.")
 
 				lifecycleScope.launch {
+					waitForSplash()
 					openNextActivity()
 				}
 			} else {
 				// Clear audio queue in case left over from last run
 				mediaManager.clearAudioQueue()
 
+				waitForSplash()
 				val server = startupViewModel.getLastServer()
 				if (server != null) showServer(server.id)
 				else showServerSelection()

@@ -27,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.auth.repository.SessionRepository
 import org.jellyfin.androidtv.auth.repository.UserRepository
@@ -56,7 +60,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinActivityViewModel
 
-enum class NxTab(val label: String) { HOME("Home"), MOVIES("Movies"), SHOWS("Shows"), MY_LIST("My List") }
+enum class NxTab(val label: String) { HOME("Home"), MOVIES("Movies"), SHOWS("Shows"), NEW("New & Popular"), MY_LIST("My List") }
 
 @Composable
 fun NxTopNav(active: NxTab?, onTab: (NxTab) -> Unit, modifier: Modifier = Modifier) {
@@ -153,39 +157,126 @@ fun NxMainScreen() {
 			NxTab.HOME -> NxHomeContent()
 			NxTab.MOVIES -> NxLibraryContent(title = "Movies", parentId = null, kinds = listOf(BaseItemKind.MOVIE), favoritesOnly = false, topPadding = 50.dp)
 			NxTab.SHOWS -> NxLibraryContent(title = "Shows", parentId = null, kinds = listOf(BaseItemKind.SERIES), favoritesOnly = false, topPadding = 50.dp)
+			NxTab.NEW -> NxDiscoverContent()
 			NxTab.MY_LIST -> NxLibraryContent(title = "My List", parentId = null, kinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES), favoritesOnly = true, topPadding = 50.dp)
 		}
 		NxTopNav(active = tab, onTab = { tab = it })
 	}
 }
 
-private data class NxRow(val title: String, val items: List<BaseItemDto>, val playOnClick: Boolean, val metaFor: (BaseItemDto) -> String?)
+sealed interface NxRowData {
+	val title: String
+
+	data class Local(
+		override val title: String,
+		val items: List<BaseItemDto>,
+		val playOnClick: Boolean,
+		val metaFor: (BaseItemDto) -> String? = { null },
+	) : NxRowData
+
+	data class Seerr(override val title: String, val items: List<SeerrTitle>) : NxRowData
+}
+
+private sealed interface NxHero {
+	val label: String
+
+	data class Local(override val label: String, val item: BaseItemDto) : NxHero
+	data class Seerr(override val label: String, val title: SeerrTitle) : NxHero
+}
+
+private suspend fun loadHomeRows(context: android.content.Context): List<NxRowData> = coroutineScope {
+	val resume = async { NxData.resume() }
+	val nextUp = async { NxData.nextUp() }
+	val movies = async { NxData.latest(BaseItemKind.MOVIE) }
+	val shows = async { NxData.latest(BaseItemKind.EPISODE) }
+	val favorites = async { NxData.favorites() }
+
+	val seerr = NxSeerr.isConfigured(context)
+	val because = async {
+		if (!seerr) emptyList()
+		else NxData.recentlyWatchedTmdb(2).map { (item, tmdb) ->
+			val type = if (item.type == BaseItemKind.SERIES) "tv" else "movie"
+			NxRowData.Seerr("Because you watched ${item.name.orEmpty()}", NxSeerr.recommendations(type, tmdb))
+		}
+	}
+	val trending = async { if (seerr) NxSeerr.trending() else emptyList() }
+
+	val becauseRows = because.await()
+	listOfNotNull(
+		NxRowData.Local("Continue Watching", resume.await(), true) { it.continueMeta() },
+		NxRowData.Local("Next Up", nextUp.await(), true) { it.episodeCode()?.let { code -> "$code · ${it.name.orEmpty()}" } },
+		becauseRows.getOrNull(0),
+		NxRowData.Seerr("Trending Now", trending.await()),
+		NxRowData.Local("Recently Added Movies", movies.await(), false),
+		becauseRows.getOrNull(1),
+		NxRowData.Local("Recently Added Shows", shows.await(), false),
+		NxRowData.Local("My List", favorites.await(), false),
+	).filter {
+		when (it) {
+			is NxRowData.Local -> it.items.isNotEmpty()
+			is NxRowData.Seerr -> it.items.isNotEmpty()
+		}
+	}
+}
+
+private suspend fun loadDiscoverRows(): List<NxRowData> = coroutineScope {
+	val trending = async { NxSeerr.trending() }
+	val movies = async { NxSeerr.popularMovies() }
+	val tv = async { NxSeerr.popularTv() }
+	val upcoming = async { NxSeerr.upcomingMovies() }
+	listOf(
+		NxRowData.Seerr("Trending Now", trending.await()),
+		NxRowData.Seerr("Popular Movies", movies.await()),
+		NxRowData.Seerr("Popular Shows", tv.await()),
+		NxRowData.Seerr("Coming Soon", upcoming.await()),
+	).filter { it.items.isNotEmpty() }
+}
 
 @Composable
 private fun NxHomeContent() {
 	val context = LocalContext.current
-	var rows by remember { mutableStateOf<List<NxRow>?>(null) }
-	var hero by remember { mutableStateOf<BaseItemDto?>(null) }
-	var heroRow by remember { mutableStateOf("") }
+	NxRowsContent(
+		emptyText = "Nothing here yet. Add media to your Jellyfin libraries.",
+		load = { loadHomeRows(context) },
+	)
+}
+
+@Composable
+private fun NxDiscoverContent() {
+	val context = LocalContext.current
+	if (!NxSeerr.isConfigured(context)) {
+		Text(
+			context.seerrNotConfiguredMessage(),
+			color = Nx.Faint,
+			fontSize = 14.sp,
+			modifier = Modifier.padding(start = Nx.Pad, top = 120.dp),
+		)
+		return
+	}
+	NxRowsContent(
+		emptyText = "Couldn't reach Seerr. Check the address and API key in Settings \u2192 Seerr.",
+		load = { loadDiscoverRows() },
+	)
+}
+
+/** Billboard plus rows. The billboard follows the focused card. */
+@Composable
+private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>) {
+	val context = LocalContext.current
+	val scope = rememberCoroutineScope()
+	var rows by remember { mutableStateOf<List<NxRowData>?>(null) }
+	var hero by remember { mutableStateOf<NxHero?>(null) }
 	val playFocus = remember { FocusRequester() }
 
 	LaunchedEffect(Unit) {
-		val resume = NxData.resume()
-		val nextUp = NxData.nextUp()
-		val movies = NxData.latest(BaseItemKind.MOVIE)
-		val shows = NxData.latest(BaseItemKind.EPISODE)
-		val favorites = NxData.favorites()
-		rows = listOf(
-			NxRow("Continue Watching", resume, true) { it.continueMeta() },
-			NxRow("Next Up", nextUp, true) { it.episodeCode()?.let { code -> "$code · ${it.name.orEmpty()}" } },
-			NxRow("Recently Added Movies", movies, false) { null },
-			NxRow("Recently Added Shows", shows, false) { null },
-			NxRow("My List", favorites, false) { null },
-		).filter { it.items.isNotEmpty() }
-		val first = rows?.firstOrNull()
-		if (hero == null && first != null) {
-			hero = first.items.first()
-			heroRow = first.title
+		val loaded = load()
+		rows = loaded
+		if (hero == null) {
+			hero = when (val first = loaded.firstOrNull()) {
+				is NxRowData.Local -> NxHero.Local(first.title, first.items.first())
+				is NxRowData.Seerr -> NxHero.Seerr(first.title, first.items.first())
+				null -> null
+			}
 		}
 	}
 
@@ -194,11 +285,15 @@ private fun NxHomeContent() {
 	}
 
 	Box(Modifier.fillMaxSize()) {
-		NxBackdrop(hero, 383.dp)
+		when (val current = hero) {
+			is NxHero.Local -> NxBackdrop(current.item, 383.dp)
+			is NxHero.Seerr -> NxBackdropUrl(current.title.backdropUrl(1280), 383.dp)
+			null -> Unit
+		}
 
 		// Billboard
-		val item = hero
-		if (item != null) {
+		val current = hero
+		if (current != null) {
 			Column(
 				verticalArrangement = Arrangement.spacedBy(9.dp),
 				modifier = Modifier
@@ -206,35 +301,64 @@ private fun NxHomeContent() {
 					.width(400.dp),
 			) {
 				Text(
-					(if (heroRow.isBlank()) "Recommended for you" else heroRow).uppercase(),
+					current.label.uppercase(),
 					color = Nx.Accent,
 					fontSize = 10.sp,
 					fontWeight = FontWeight.SemiBold,
 					letterSpacing = 1.4.sp,
-				)
-				NxTitleArt(item, maxHeight = 72.dp, fontSize = 60.sp)
-				NxMetaRow(
-					parts = listOfNotNull(item.productionYear?.toString(), item.episodeCode(), item.runtimeText()),
-					rating = item.officialRating,
-				)
-				Text(
-					item.overview.orEmpty(),
-					color = Nx.Muted,
-					fontSize = 12.5.sp,
-					lineHeight = 18.sp,
-					maxLines = 3,
+					maxLines = 1,
 					overflow = TextOverflow.Ellipsis,
-					modifier = Modifier.widthIn(max = 350.dp),
 				)
-				Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 5.dp)) {
-					NxButton(
-						text = if ((item.userData?.playbackPositionTicks ?: 0) > 0) "Resume" else "Play",
-						icon = R.drawable.nx_play,
-						primary = true,
-						onClick = { NxNav.play(context, item) },
-						modifier = Modifier.focusRequester(playFocus),
-					)
-					NxButton(text = "More Info", icon = R.drawable.nx_info, onClick = { NxNav.details(item) })
+				when (current) {
+					is NxHero.Local -> {
+						val item = current.item
+						NxTitleArt(item, maxHeight = 72.dp, fontSize = 60.sp)
+						NxMetaRow(
+							parts = listOfNotNull(item.productionYear?.toString(), item.episodeCode(), item.runtimeText()),
+							rating = item.officialRating,
+						)
+						NxOverview(item.overview)
+						Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 5.dp)) {
+							NxButton(
+								text = if ((item.userData?.playbackPositionTicks ?: 0) > 0) "Resume" else "Play",
+								icon = R.drawable.nx_play,
+								primary = true,
+								onClick = { NxNav.play(context, item) },
+								modifier = Modifier.focusRequester(playFocus),
+							)
+							NxButton(text = "More Info", icon = R.drawable.nx_info, onClick = { NxNav.details(item) })
+						}
+					}
+
+					is NxHero.Seerr -> {
+						val title = current.title
+						Text(
+							title.title,
+							fontFamily = Nx.Bebas,
+							fontSize = 60.sp,
+							lineHeight = 57.sp,
+							color = Nx.Text,
+							maxLines = 2,
+							overflow = TextOverflow.Ellipsis,
+						)
+						Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+							NxMetaRow(
+								parts = listOfNotNull(title.year, if (title.isTv) "Series" else "Movie", title.rating?.let { "\u2605 %.1f".format(it) }),
+								rating = null,
+							)
+							NxStatusChip(title)
+						}
+						NxOverview(title.overview)
+						Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 5.dp)) {
+							NxButton(
+								text = if (title.available) "Open" else "More Info",
+								icon = if (title.available) R.drawable.nx_play else R.drawable.nx_info,
+								primary = true,
+								onClick = { scope.launch { NxSeerrNav.open(title) } },
+								modifier = Modifier.focusRequester(playFocus),
+							)
+						}
+					}
 				}
 			}
 		}
@@ -242,12 +366,7 @@ private fun NxHomeContent() {
 		// Rows
 		val currentRows = rows
 		if (currentRows != null && currentRows.isEmpty()) {
-			Text(
-				"Nothing here yet. Add media to your Jellyfin libraries.",
-				color = Nx.Faint,
-				fontSize = 14.sp,
-				modifier = Modifier.padding(start = Nx.Pad, top = 120.dp),
-			)
+			Text(emptyText, color = Nx.Faint, fontSize = 14.sp, modifier = Modifier.padding(start = Nx.Pad, top = 120.dp))
 		}
 		LazyColumn(
 			verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -257,24 +376,24 @@ private fun NxHomeContent() {
 				.padding(top = 345.dp),
 		) {
 			items(currentRows.orEmpty(), key = { it.title }) { row ->
-				Column {
-					NxSectionTitle(row.title, Modifier.padding(start = Nx.Pad, bottom = 7.dp))
-					LazyRow(
-						horizontalArrangement = Arrangement.spacedBy(12.dp),
-						contentPadding = PaddingValues(horizontal = Nx.Pad, vertical = 6.dp),
-					) {
-						items(row.items, key = { it.id }) { rowItem ->
-							NxLandscapeCard(
-								item = rowItem,
-								meta = row.metaFor(rowItem),
-								onFocus = {
-									hero = rowItem
-									heroRow = row.title
-								},
-								onClick = {
-									if (row.playOnClick) NxNav.play(context, rowItem) else NxNav.details(rowItem)
-								},
-							)
+				when (row) {
+					is NxRowData.Seerr -> NxSeerrRow(row.title, row.items, onFocus = { hero = NxHero.Seerr(row.title, it) })
+					is NxRowData.Local -> Column {
+						NxSectionTitle(row.title, Modifier.padding(start = Nx.Pad, bottom = 7.dp))
+						LazyRow(
+							horizontalArrangement = Arrangement.spacedBy(12.dp),
+							contentPadding = PaddingValues(horizontal = Nx.Pad, vertical = 6.dp),
+						) {
+							items(row.items, key = { it.id }) { rowItem ->
+								NxLandscapeCard(
+									item = rowItem,
+									meta = row.metaFor(rowItem),
+									onFocus = { hero = NxHero.Local(row.title, rowItem) },
+									onClick = {
+										if (row.playOnClick) NxNav.play(context, rowItem) else NxNav.details(rowItem)
+									},
+								)
+							}
 						}
 					}
 				}
@@ -282,6 +401,17 @@ private fun NxHomeContent() {
 		}
 	}
 }
+
+@Composable
+private fun NxOverview(text: String?) = Text(
+	text.orEmpty(),
+	color = Nx.Muted,
+	fontSize = 12.5.sp,
+	lineHeight = 18.sp,
+	maxLines = 3,
+	overflow = TextOverflow.Ellipsis,
+	modifier = Modifier.widthIn(max = 350.dp),
+)
 
 /** Title as the item's logo art when available, otherwise in the brand display font. */
 @Composable

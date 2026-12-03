@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,7 +38,11 @@ fun SplashScreen() {
 		else backgroundService.clearBackgrounds()
 	}
 
-	AppBackground()
+	Box(
+		modifier = Modifier
+			.fillMaxSize()
+			.background(org.jellyfin.androidtv.ui.notflix.Nx.Bg),
+	)
 
 	Box(
 		modifier = Modifier
@@ -48,7 +53,7 @@ fun SplashScreen() {
 			painter = painterResource(R.drawable.app_logo),
 			contentDescription = stringResource(R.string.app_name),
 			modifier = Modifier
-				.width(400.dp)
+				.width(480.dp)
 				.fillMaxHeight(),
 		)
 	}
