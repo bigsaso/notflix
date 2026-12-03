@@ -1,8 +1,8 @@
 <resources>
     <!-- Base Colors -->
-    <color name="notflix_accent">#5be3a1</color>
-    <color name="jellyfin_blue">#5be3a1</color>
-    <color name="jellyfin_purple">#2fb67c</color>
+    <color name="notflix_accent">#ffb020</color>
+    <color name="jellyfin_blue">#ffb020</color>
+    <color name="jellyfin_purple">#d98c00</color>
     <color name="midnight_blue">#031A6B</color>
     <color name="indigo_dye">#033860</color>
     <color name="spanish_blue">#1E76BA</color>

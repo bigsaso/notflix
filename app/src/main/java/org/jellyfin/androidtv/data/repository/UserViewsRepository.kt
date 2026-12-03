@@ -34,7 +34,9 @@ class UserViewsRepositoryImpl(
 	private companion object {
 		private val unsupportedCollectionTypes = arrayOf(
 			CollectionType.BOOKS,
-			CollectionType.FOLDERS
+			CollectionType.FOLDERS,
+			CollectionType.MUSIC,
+			CollectionType.LIVETV,
 		)
 
 		private val disallowViewSelectionCollectionTypes = arrayOf(

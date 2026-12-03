@@ -31,6 +31,7 @@ import org.jellyfin.androidtv.auth.repository.SessionRepository
 import org.jellyfin.androidtv.data.repository.NotificationsRepository
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbar
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbarActiveButton
+import org.jellyfin.sdk.model.api.BaseItemDto
 import org.koin.android.ext.android.inject
 
 class HomeFragment : Fragment() {
@@ -46,8 +47,12 @@ class HomeFragment : Fragment() {
 		val rowsFocusRequester = remember { FocusRequester() }
 		LaunchedEffect(rowsFocusRequester) { rowsFocusRequester.requestFocus() }
 
+		var heroItem by remember { mutableStateOf<BaseItemDto?>(null) }
+
 		Column {
 			MainToolbar(MainToolbarActiveButton.Home)
+
+			HomeHero(heroItem)
 
 			// The leanback code has its own awful focus handling that doesn't work properly with Compose view inteop to workaround this
 			// issue we add custom behavior that only allows focus exit when the current selected row is the first one. Additionally when
@@ -72,6 +77,7 @@ class HomeFragment : Fragment() {
 				maxLifecycle = Lifecycle.State.RESUMED,
 				onUpdate = { fragment ->
 					rowsSupportFragment = fragment
+					fragment.onHeroChanged = { heroItem = it }
 				}
 			)
 		}
