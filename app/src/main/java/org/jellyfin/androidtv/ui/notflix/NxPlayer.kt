@@ -219,7 +219,19 @@ private fun NxPlayerOverlay(fragment: CustomPlaybackOverlayFragment) {
 				}
 				if (sub.isNotBlank()) Text(sub, color = Color(0xFFCFCFD6), fontSize = 11.sp, maxLines = 1)
 			}
-			NxBrand(22.sp)
+			Column(horizontalAlignment = Alignment.End) {
+				NxBrand(22.sp)
+				if (state.duration > 0) {
+					val remaining = ((state.duration - state.position) / state.speed.coerceAtLeast(0.1f)).toLong().coerceAtLeast(0)
+					val endsAt = java.util.Date(System.currentTimeMillis() + remaining)
+					Text(
+						"Ends at ${android.text.format.DateFormat.getTimeFormat(context).format(endsAt)}",
+						color = Color(0xFFCFCFD6),
+						fontSize = 11.sp,
+						modifier = Modifier.padding(top = 4.dp),
+					)
+				}
+			}
 		}
 
 		// Seekbar + times

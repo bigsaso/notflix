@@ -20,6 +20,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -297,8 +301,10 @@ private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>
 			Column(
 				verticalArrangement = Arrangement.spacedBy(9.dp),
 				modifier = Modifier
-					.padding(start = Nx.Pad, top = 92.dp)
-					.width(400.dp),
+					.padding(start = Nx.Pad, top = 80.dp)
+					.width(420.dp)
+					.height(255.dp)
+					.clipToBounds(),
 			) {
 				Text(
 					current.label.uppercase(),
@@ -312,7 +318,7 @@ private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>
 				when (current) {
 					is NxHero.Local -> {
 						val item = current.item
-						NxTitleArt(item, maxHeight = 72.dp, fontSize = 60.sp)
+						NxTitleArt(item, maxHeight = 72.dp, fontSize = nxTitleSize(item.displayTitle()))
 						NxMetaRow(
 							parts = listOfNotNull(item.productionYear?.toString(), item.episodeCode(), item.runtimeText()),
 							rating = item.officialRating,
@@ -335,8 +341,8 @@ private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>
 						Text(
 							title.title,
 							fontFamily = Nx.Bebas,
-							fontSize = 60.sp,
-							lineHeight = 57.sp,
+							fontSize = nxTitleSize(title.title),
+							lineHeight = nxTitleSize(title.title) * 0.95f,
 							color = Nx.Text,
 							maxLines = 2,
 							overflow = TextOverflow.Ellipsis,
@@ -350,12 +356,36 @@ private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>
 						}
 						NxOverview(title.overview)
 						Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 5.dp)) {
+							if (!title.available && !title.requested) {
+								NxButton(
+									text = "Request",
+									icon = R.drawable.nx_plus,
+									accent = true,
+									onClick = {
+										scope.launch {
+											try {
+												NxSeerr.request(title)
+												val updated = title.copy(status = SeerrTitle.STATUS_PENDING)
+												hero = NxHero.Seerr(current.label, updated)
+												rows = rows?.map { r ->
+													if (r is NxRowData.Seerr) r.copy(items = r.items.map { if (it.tmdbId == title.tmdbId && it.mediaType == title.mediaType) updated else it })
+													else r
+												}
+												context.nxToast("Requested ${title.title}")
+											} catch (error: Exception) {
+												context.nxToast("Request failed: ${error.message ?: "unknown error"}")
+											}
+										}
+									},
+									modifier = Modifier.focusRequester(playFocus),
+								)
+							}
 							NxButton(
 								text = if (title.available) "Open" else "More Info",
 								icon = if (title.available) R.drawable.nx_play else R.drawable.nx_info,
-								primary = true,
+								primary = title.available || title.requested,
 								onClick = { scope.launch { NxSeerrNav.open(title) } },
-								modifier = Modifier.focusRequester(playFocus),
+								modifier = if (title.available || title.requested) Modifier.focusRequester(playFocus) else Modifier,
 							)
 						}
 					}
@@ -368,14 +398,18 @@ private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>
 		if (currentRows != null && currentRows.isEmpty()) {
 			Text(emptyText, color = Nx.Faint, fontSize = 14.sp, modifier = Modifier.padding(start = Nx.Pad, top = 120.dp))
 		}
+		val listState = rememberLazyListState()
 		LazyColumn(
+			state = listState,
 			verticalArrangement = Arrangement.spacedBy(16.dp),
-			contentPadding = PaddingValues(bottom = 40.dp),
+			contentPadding = PaddingValues(bottom = 300.dp),
 			modifier = Modifier
 				.fillMaxSize()
 				.padding(top = 345.dp),
 		) {
-			items(currentRows.orEmpty(), key = { it.title }) { row ->
+			itemsIndexed(currentRows.orEmpty(), key = { _, row -> row.title }) { index, row ->
+				// Keep the focused row at the top so the row above never peeks out under the billboard
+				Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { listState.animateScrollToItem(index) } }) {
 				when (row) {
 					is NxRowData.Seerr -> NxSeerrRow(row.title, row.items, onFocus = { hero = NxHero.Seerr(row.title, it) })
 					is NxRowData.Local -> Column {
@@ -397,9 +431,17 @@ private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>
 						}
 					}
 				}
+				}
 			}
 		}
 	}
+}
+
+/** Billboard title size: big for short titles, smaller so long ones fit in two lines. */
+fun nxTitleSize(title: String) = when {
+	title.length <= 16 -> 60.sp
+	title.length <= 28 -> 50.sp
+	else -> 42.sp
 }
 
 @Composable
@@ -408,9 +450,9 @@ private fun NxOverview(text: String?) = Text(
 	color = Nx.Muted,
 	fontSize = 12.5.sp,
 	lineHeight = 18.sp,
-	maxLines = 3,
+	maxLines = 2,
 	overflow = TextOverflow.Ellipsis,
-	modifier = Modifier.widthIn(max = 350.dp),
+	modifier = Modifier.widthIn(max = 380.dp),
 )
 
 /** Title as the item's logo art when available, otherwise in the brand display font. */
