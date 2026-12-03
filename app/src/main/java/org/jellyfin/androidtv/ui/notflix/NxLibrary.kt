@@ -192,7 +192,7 @@ class NxLibraryFragment : Fragment() {
 		JellyfinTheme {
 			Box(Modifier.fillMaxSize().background(Nx.Bg)) {
 				NxLibraryContent(
-					title = folder?.name ?: "Library",
+					title = folder?.name ?: arguments?.getString("Title") ?: "Library",
 					parentId = folder?.id,
 					kinds = kinds,
 					favoritesOnly = false,

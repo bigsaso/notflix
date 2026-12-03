@@ -2,6 +2,7 @@ package org.jellyfin.androidtv.ui.notflix
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -178,6 +179,98 @@ object NxSeerr {
 			cast = (((obj["credits"] as? JsonObject)?.get("cast") as? JsonArray).orEmpty())
 				.take(4).mapNotNull { (it as? JsonObject)?.str("name") },
 		)
+	}
+
+	// ---- Lists used by Home, Movies/Shows and Networks ----
+
+	private val genreCache = mutableMapOf<String, Map<String, Int>>()
+	private val keywordCache = mutableMapOf<String, Int?>()
+
+	/** TMDB genre name (lowercase) -> id for "movie" or "tv". */
+	suspend fun genreIds(mediaType: String): Map<String, Int> = genreCache[mediaType] ?: safe(emptyMap()) {
+		val list = (call("/genres/$mediaType") as? JsonArray).orEmpty()
+		list.mapNotNull { el ->
+			val o = el as? JsonObject ?: return@mapNotNull null
+			val name = o.str("name") ?: return@mapNotNull null
+			val id = o.int("id") ?: return@mapNotNull null
+			name.lowercase() to id
+		}.toMap().also { if (it.isNotEmpty()) genreCache[mediaType] = it }
+	}
+
+	/** Match a Jellyfin genre name to a TMDB genre id ("Sci-Fi & Fantasy", "Science Fiction" and friends). */
+	suspend fun genreIdFor(mediaType: String, name: String): Int? {
+		val ids = genreIds(mediaType)
+		val key = name.lowercase()
+		return ids[key]
+			?: ids.entries.firstOrNull { key in it.key || it.key in key }?.value
+			?: ids.entries.firstOrNull { entry -> key.split(" ", "&", "-").filter { it.length > 3 }.any { it in entry.key } }?.value
+	}
+
+	suspend fun byGenre(mediaType: String, genreId: Int, page: Int) = safe(emptyList()) {
+		val path = if (mediaType == "tv") "/discover/tv/genre/$genreId" else "/discover/movies/genre/$genreId"
+		parseResults(call("$path?page=$page"), mediaType)
+	}
+
+	suspend fun byNetwork(networkId: Int, page: Int) = safe(emptyList()) {
+		parseResults(call("/discover/tv/network/$networkId?page=$page"), "tv")
+	}
+
+	suspend fun keywordId(query: String): Int? = keywordCache.getOrPut(query) {
+		safe(null) {
+			val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+			val results = ((call("/search/keyword?query=$encoded&page=1") as? JsonObject)?.get("results") as? JsonArray).orEmpty()
+			val objs = results.mapNotNull { it as? JsonObject }
+			(objs.firstOrNull { it.str("name").equals(query, ignoreCase = true) } ?: objs.firstOrNull())?.int("id")
+		}
+	}
+
+	suspend fun byKeyword(mediaType: String, keywordId: Int, page: Int) = safe(emptyList()) {
+		val path = if (mediaType == "tv") "/discover/tv" else "/discover/movies"
+		parseResults(call("$path?keywords=$keywordId&page=$page"), mediaType)
+	}
+
+	/** A custom row made in Seerr (Settings -> Discover). */
+	data class Slider(val title: String, val type: Int, val data: String)
+
+	/** Enabled custom rows from Seerr that the app knows how to show. */
+	suspend fun customSliders(): List<Slider> = safe(emptyList()) {
+		(call("/settings/discover") as? JsonArray).orEmpty()
+			.mapNotNull { it as? JsonObject }
+			.filter { (it["isBuiltIn"] as? JsonPrimitive)?.contentOrNull != "true" && (it["enabled"] as? JsonPrimitive)?.contentOrNull != "false" }
+			.mapNotNull { o ->
+				val type = o.int("type") ?: return@mapNotNull null
+				val data = o.str("data") ?: return@mapNotNull null
+				if (type !in 13..19) return@mapNotNull null
+				Slider(o.str("title") ?: "From Seerr", type, data)
+			}
+	}
+
+	suspend fun slider(slider: Slider, page: Int): List<SeerrTitle> = safe(emptyList()) {
+		val data = URLEncoder.encode(slider.data, "UTF-8").replace("+", "%20")
+		when (slider.type) {
+			13 -> parseResults(call("/discover/movies?keywords=$data&page=$page"), "movie")
+			14 -> parseResults(call("/discover/movies?genre=$data&page=$page"), "movie")
+			15 -> parseResults(call("/discover/tv?keywords=$data&page=$page"), "tv")
+			16 -> parseResults(call("/discover/tv?genre=$data&page=$page"), "tv")
+			17 -> parseResults(call("/search?query=$data&page=$page"))
+			18 -> parseResults(call("/discover/movies/studio/${slider.data}?page=$page"), "movie")
+			19 -> parseResults(call("/discover/tv/network/${slider.data}?page=$page"), "tv")
+			else -> emptyList()
+		}
+	}
+
+	/** Most recent requests with their current status. */
+	suspend fun myRequests(take: Int = 12): List<SeerrTitle> = safe(emptyList()) {
+		val results = ((call("/request?take=$take&skip=0&sort=added&filter=all") as? JsonObject)?.get("results") as? JsonArray).orEmpty()
+		val wanted = results.mapNotNull { it as? JsonObject }.mapNotNull { req ->
+			val media = req["media"] as? JsonObject ?: return@mapNotNull null
+			val type = req.str("type") ?: media.str("mediaType") ?: return@mapNotNull null
+			val id = media.int("tmdbId") ?: return@mapNotNull null
+			type to id
+		}.distinct()
+		kotlinx.coroutines.coroutineScope {
+			wanted.map { (type, id) -> async { details(type, id)?.title } }.mapNotNull { it.await() }
+		}
 	}
 
 	/** Request a title. TV shows request every season. */

@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -159,8 +160,8 @@ fun NxMainScreen() {
 	Box(Modifier.fillMaxSize().background(Nx.Bg)) {
 		when (tab) {
 			NxTab.HOME -> NxHomeContent()
-			NxTab.MOVIES -> NxLibraryContent(title = "Movies", parentId = null, kinds = listOf(BaseItemKind.MOVIE), favoritesOnly = false, topPadding = 50.dp)
-			NxTab.SHOWS -> NxLibraryContent(title = "Shows", parentId = null, kinds = listOf(BaseItemKind.SERIES), favoritesOnly = false, topPadding = 50.dp)
+			NxTab.MOVIES -> key(NxTab.MOVIES) { NxCategoryContent(BaseItemKind.MOVIE) }
+			NxTab.SHOWS -> key(NxTab.SHOWS) { NxCategoryContent(BaseItemKind.SERIES) }
 			NxTab.NEW -> NxDiscoverContent()
 			NxTab.MY_LIST -> NxLibraryContent(title = "My List", parentId = null, kinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES), favoritesOnly = true, topPadding = 50.dp)
 		}
@@ -179,9 +180,19 @@ sealed interface NxRowData {
 	) : NxRowData
 
 	data class Seerr(override val title: String, val items: List<SeerrTitle>) : NxRowData
+
+	/** Row that loads itself page by page, mixing library and Seerr titles. */
+	class Paged(
+		override val title: String,
+		val endCard: NxEndCard = NxEndCard.LoadMore,
+		val playOnClick: Boolean = false,
+		val load: suspend (page: Int) -> List<NxCard>,
+	) : NxRowData
+
+	data class Networks(override val title: String) : NxRowData
 }
 
-private sealed interface NxHero {
+internal sealed interface NxHero {
 	val label: String
 
 	data class Local(override val label: String, val item: BaseItemDto) : NxHero
@@ -204,6 +215,7 @@ private suspend fun loadHomeRows(context: android.content.Context): List<NxRowDa
 		}
 	}
 	val trending = async { if (seerr) NxSeerr.trending() else emptyList() }
+	val requests = async { if (seerr) NxSeerr.myRequests() else emptyList() }
 
 	val becauseRows = because.await()
 	listOfNotNull(
@@ -215,11 +227,15 @@ private suspend fun loadHomeRows(context: android.content.Context): List<NxRowDa
 		becauseRows.getOrNull(1),
 		NxRowData.Local("Recently Added Shows", shows.await(), false),
 		NxRowData.Local("My List", favorites.await(), false),
-	).filter {
-		when (it) {
-			is NxRowData.Local -> it.items.isNotEmpty()
-			is NxRowData.Seerr -> it.items.isNotEmpty()
-		}
+	) + seasonalRows(context) + customSeerrRows(context) + listOfNotNull(
+		requests.await().takeIf { it.isNotEmpty() }?.let { NxRowData.Seerr("My Requests", it) },
+		if (seerr) NxRowData.Networks("Networks") else null,
+	)
+}.filter {
+	when (it) {
+		is NxRowData.Local -> it.items.isNotEmpty()
+		is NxRowData.Seerr -> it.items.isNotEmpty()
+		is NxRowData.Paged, is NxRowData.Networks -> true
 	}
 }
 
@@ -265,7 +281,7 @@ private fun NxDiscoverContent() {
 
 /** Billboard plus rows. The billboard follows the focused card. */
 @Composable
-private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>) {
+internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.unit.Dp = 80.dp, load: suspend () -> List<NxRowData>) {
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
 	var rows by remember { mutableStateOf<List<NxRowData>?>(null) }
@@ -276,10 +292,18 @@ private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>
 		val loaded = load()
 		rows = loaded
 		if (hero == null) {
-			hero = when (val first = loaded.firstOrNull()) {
-				is NxRowData.Local -> NxHero.Local(first.title, first.items.first())
-				is NxRowData.Seerr -> NxHero.Seerr(first.title, first.items.first())
-				null -> null
+			hero = loaded.firstNotNullOfOrNull { first ->
+				when (first) {
+					is NxRowData.Local -> NxHero.Local(first.title, first.items.first())
+					is NxRowData.Seerr -> NxHero.Seerr(first.title, first.items.first())
+					is NxRowData.Paged -> first.load(0).firstOrNull()?.let { card ->
+						when (card) {
+							is NxCard.Local -> NxHero.Local(first.title, card.item)
+							is NxCard.Seerr -> NxHero.Seerr(first.title, card.title)
+						}
+					}
+					is NxRowData.Networks -> null
+				}
 			}
 		}
 	}
@@ -301,7 +325,7 @@ private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>
 			Column(
 				verticalArrangement = Arrangement.spacedBy(9.dp),
 				modifier = Modifier
-					.padding(start = Nx.Pad, top = 80.dp)
+					.padding(start = Nx.Pad, top = billboardTop)
 					.width(420.dp)
 					.height(255.dp)
 					.clipToBounds(),
@@ -412,6 +436,8 @@ private fun NxRowsContent(emptyText: String, load: suspend () -> List<NxRowData>
 				Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { listState.animateScrollToItem(index) } }) {
 				when (row) {
 					is NxRowData.Seerr -> NxSeerrRow(row.title, row.items, onFocus = { hero = NxHero.Seerr(row.title, it) })
+					is NxRowData.Paged -> NxPagedRowView(row, onHero = { hero = it })
+					is NxRowData.Networks -> NxNetworksRowView(row.title)
 					is NxRowData.Local -> Column {
 						NxSectionTitle(row.title, Modifier.padding(start = Nx.Pad, bottom = 7.dp))
 						LazyRow(

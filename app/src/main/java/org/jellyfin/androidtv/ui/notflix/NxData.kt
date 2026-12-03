@@ -8,6 +8,7 @@ import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.util.PlaybackHelper
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.extensions.genresApi
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.playStateApi
@@ -192,6 +193,43 @@ object NxData {
 			fields = setOf(ItemFields.PROVIDER_IDS),
 			limit = 20,
 		).content.items.firstOrNull { tmdbIdOf(it) == title.tmdbId }
+	}
+
+	/** Library genres for [kind], the ones with the most titles first. */
+	suspend fun topGenres(kind: BaseItemKind, limit: Int = 12): List<String> = safe(emptyList()) {
+		api.genresApi.getGenres(
+			includeItemTypes = listOf(kind),
+			fields = setOf(ItemFields.ITEM_COUNTS),
+			sortBy = setOf(ItemSortBy.SORT_NAME),
+		).content.items
+			.sortedByDescending { (if (kind == BaseItemKind.SERIES) it.seriesCount else it.movieCount) ?: it.childCount ?: 0 }
+			.mapNotNull { it.name }
+			.take(limit)
+	}
+
+	/** One page of library titles, optionally filtered by genre, tag or studio. */
+	suspend fun page(
+		kinds: List<BaseItemKind>,
+		start: Int,
+		limit: Int = 20,
+		genre: String? = null,
+		tags: List<String>? = null,
+		studio: String? = null,
+		sort: ItemSortBy = ItemSortBy.DATE_CREATED,
+	): List<BaseItemDto> = safe(emptyList()) {
+		api.itemsApi.getItems(
+			recursive = true,
+			includeItemTypes = kinds,
+			genres = genre?.let { listOf(it) },
+			tags = tags,
+			studios = studio?.let { listOf(it) },
+			sortBy = listOf(sort, ItemSortBy.SORT_NAME),
+			sortOrder = listOf(SortOrder.DESCENDING),
+			fields = browseFields,
+			imageTypeLimit = 1,
+			startIndex = start,
+			limit = limit,
+		).content.items
 	}
 
 	suspend fun setFavorite(id: UUID, favorite: Boolean): Boolean = safe(false) {

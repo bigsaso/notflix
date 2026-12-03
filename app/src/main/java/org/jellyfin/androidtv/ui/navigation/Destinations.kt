@@ -18,6 +18,7 @@ import org.jellyfin.androidtv.ui.itemdetail.MusicFavoritesListFragment
 import org.jellyfin.androidtv.ui.livetv.LiveTvGuideFragment
 import org.jellyfin.androidtv.ui.notflix.NxDetailFragment
 import org.jellyfin.androidtv.ui.notflix.NxLibraryFragment
+import org.jellyfin.androidtv.ui.notflix.NxNetworkFragment
 import org.jellyfin.androidtv.ui.notflix.NxSeerrDetailFragment
 import org.jellyfin.androidtv.ui.playback.AudioNowPlayingFragment
 import org.jellyfin.androidtv.ui.playback.CustomPlaybackOverlayFragment
@@ -91,6 +92,16 @@ object Destinations {
 	fun seerrDetails(mediaType: String, tmdbId: Int) = fragmentDestination<NxSeerrDetailFragment> {
 		putString("MediaType", mediaType)
 		putInt("TmdbId", tmdbId)
+	}
+
+	fun nxNetwork(networkId: Int, name: String) = fragmentDestination<NxNetworkFragment> {
+		putInt("NetworkId", networkId)
+		putString("NetworkName", name)
+	}
+
+	fun nxGrid(title: String, kind: String) = fragmentDestination<NxLibraryFragment> {
+		putString("Title", title)
+		putString(Extras.IncludeType, kind)
 	}
 
 	fun legacyItemDetails(item: UUID) = fragmentDestination<FullDetailsFragment> {
