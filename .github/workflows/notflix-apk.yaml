@@ -1,0 +1,36 @@
+name: Notflix / Build APK
+
+on:
+  push:
+    branches-ignore:
+      - renovate/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Assemble debug APK
+        run: ./gradlew assembleDebug
+      - name: Collect APKs
+        run: mkdir -p out && find app/build/outputs -iname "*.apk" -exec cp "{}" out/ \;
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: notflix-debug-apk
+          retention-days: 30
+          if-no-files-found: error
+          path: out/*.apk
