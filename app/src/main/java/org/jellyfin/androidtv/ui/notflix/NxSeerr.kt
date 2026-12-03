@@ -215,6 +215,12 @@ object NxSeerr {
 		parseResults(call("/discover/tv/network/$networkId?page=$page"), "tv")
 	}
 
+	/** Movies available on a streaming service in the viewer's country. */
+	suspend fun byWatchProvider(providerId: Int, page: Int) = safe(emptyList()) {
+		val region = java.util.Locale.getDefault().country.ifBlank { "CA" }
+		parseResults(call("/discover/movies?watchProviders=$providerId&watchRegion=$region&page=$page"), "movie")
+	}
+
 	suspend fun keywordId(query: String): Int? = keywordCache.getOrPut(query) {
 		safe(null) {
 			val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")

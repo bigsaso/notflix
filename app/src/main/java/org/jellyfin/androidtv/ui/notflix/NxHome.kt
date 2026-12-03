@@ -1,5 +1,6 @@
 package org.jellyfin.androidtv.ui.notflix
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -156,6 +157,21 @@ fun NxMainScreen() {
 	LaunchedEffect(Unit) { backgroundService.clearBackgrounds() }
 
 	var tab by rememberSaveable { mutableStateOf(NxTab.HOME) }
+	val activity = LocalActivity.current
+	val context = LocalContext.current
+	var lastBack by remember { mutableStateOf(0L) }
+
+	// Back: other tab -> Home, then press twice to exit. Rows hand focus back to the billboard first.
+	BackHandler {
+		when {
+			tab != NxTab.HOME -> tab = NxTab.HOME
+			System.currentTimeMillis() - lastBack < 2_000 -> activity?.finish()
+			else -> {
+				lastBack = System.currentTimeMillis()
+				context.nxToast("Press back again to exit")
+			}
+		}
+	}
 
 	Box(Modifier.fillMaxSize().background(Nx.Bg)) {
 		when (tab) {
@@ -287,6 +303,14 @@ internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.
 	var rows by remember { mutableStateOf<List<NxRowData>?>(null) }
 	var hero by remember { mutableStateOf<NxHero?>(null) }
 	val playFocus = remember { FocusRequester() }
+	var rowsFocused by remember { mutableStateOf(false) }
+	val listState = rememberLazyListState()
+
+	// First Back from the rows returns to the billboard
+	BackHandler(enabled = rowsFocused) {
+		scope.launch { listState.scrollToItem(0) }
+		runCatching { playFocus.requestFocus() }
+	}
 
 	LaunchedEffect(Unit) {
 		val loaded = load()
@@ -422,14 +446,14 @@ internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.
 		if (currentRows != null && currentRows.isEmpty()) {
 			Text(emptyText, color = Nx.Faint, fontSize = 14.sp, modifier = Modifier.padding(start = Nx.Pad, top = 120.dp))
 		}
-		val listState = rememberLazyListState()
 		LazyColumn(
 			state = listState,
 			verticalArrangement = Arrangement.spacedBy(16.dp),
 			contentPadding = PaddingValues(bottom = 300.dp),
 			modifier = Modifier
 				.fillMaxSize()
-				.padding(top = 345.dp),
+				.padding(top = 345.dp)
+				.onFocusChanged { rowsFocused = it.hasFocus },
 		) {
 			itemsIndexed(currentRows.orEmpty(), key = { _, row -> row.title }) { index, row ->
 				// Keep the focused row at the top so the row above never peeks out under the billboard

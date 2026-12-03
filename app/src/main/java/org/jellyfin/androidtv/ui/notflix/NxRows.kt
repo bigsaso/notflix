@@ -165,34 +165,34 @@ private fun NxEndTile(label: String, onClick: () -> Unit) {
 
 // ---- Networks ----
 
-data class NxNetwork(val id: Int, val name: String, val logoPath: String) {
+data class NxNetwork(val id: Int, val name: String, val logoPath: String, val movieProvider: Int? = null) {
 	val logoUrl get() = "https://image.tmdb.org/t/p/w500_filter(duotone,ffffff,bababa)$logoPath"
 }
 
 /** Same networks and order as Seerr's Discover page. */
 val nxNetworks = listOf(
-	NxNetwork(213, "Netflix", "/wwemzKWzjKYJFfCeiB57q3r4Bcm.png"),
-	NxNetwork(2739, "Disney+", "/gJ8VX6JSu3ciXHuC2dDGAo2lvwM.png"),
-	NxNetwork(1024, "Prime Video", "/ifhbNuuVnlwYy5oXA5VIb2YR8AZ.png"),
-	NxNetwork(2552, "Apple TV+", "/4KAy34EHvRM25Ih8wb82AuGU7zJ.png"),
-	NxNetwork(453, "Hulu", "/pqUTCleNUiTLAVlelGxUgWn1ELh.png"),
-	NxNetwork(49, "HBO", "/tuomPhY2UtuPTqqFnKMVHvSb724.png"),
-	NxNetwork(4353, "Discovery+", "/1D1bS3Dyw4ScYnFWTlBOvJXC3nb.png"),
+	NxNetwork(213, "Netflix", "/wwemzKWzjKYJFfCeiB57q3r4Bcm.png", 8),
+	NxNetwork(2739, "Disney+", "/gJ8VX6JSu3ciXHuC2dDGAo2lvwM.png", 337),
+	NxNetwork(1024, "Prime Video", "/ifhbNuuVnlwYy5oXA5VIb2YR8AZ.png", 9),
+	NxNetwork(2552, "Apple TV+", "/4KAy34EHvRM25Ih8wb82AuGU7zJ.png", 350),
+	NxNetwork(453, "Hulu", "/pqUTCleNUiTLAVlelGxUgWn1ELh.png", 15),
+	NxNetwork(49, "HBO", "/tuomPhY2UtuPTqqFnKMVHvSb724.png", 1899),
+	NxNetwork(4353, "Discovery+", "/1D1bS3Dyw4ScYnFWTlBOvJXC3nb.png", 510),
 	NxNetwork(2, "ABC", "/ndAvF4JLsliGreX87jAc9GdjmJY.png"),
 	NxNetwork(19, "FOX", "/1DSpHrWyOORkL9N2QHX7Adt31mQ.png"),
 	NxNetwork(359, "Cinemax", "/6mSHSquNpfLgDdv6VnOOvC5Uz2h.png"),
-	NxNetwork(174, "AMC", "/pmvRmATOCaDykE6JrVoeYxlFHw3.png"),
+	NxNetwork(174, "AMC", "/pmvRmATOCaDykE6JrVoeYxlFHw3.png", 526),
 	NxNetwork(67, "Showtime", "/Allse9kbjiP6ExaQrnSpIhkurEi.png"),
-	NxNetwork(318, "Starz", "/8GJjw3HHsAJYwIWKIPBPfqMxlEa.png"),
+	NxNetwork(318, "Starz", "/8GJjw3HHsAJYwIWKIPBPfqMxlEa.png", 43),
 	NxNetwork(71, "The CW", "/ge9hzeaU7nMtQ4PjkFlc68dGAJ9.png"),
 	NxNetwork(6, "NBC", "/o3OedEP0f9mfZr33jz2BfXOUK5.png"),
 	NxNetwork(16, "CBS", "/nm8d7P7MJNiBLdgIzUK0gkuEA4r.png"),
-	NxNetwork(4330, "Paramount+", "/fi83B1oztoS47xxcemFdPMhIzK.png"),
+	NxNetwork(4330, "Paramount+", "/fi83B1oztoS47xxcemFdPMhIzK.png", 531),
 	NxNetwork(4, "BBC One", "/mVn7xESaTNmjBUyUtGNvDQd3CT1.png"),
 	NxNetwork(56, "Cartoon Network", "/c5OC6oVCg6QP4eqzW6XIq17CQjI.png"),
 	NxNetwork(80, "Adult Swim", "/9AKyspxVzywuaMuZ1Bvilu8sXly.png"),
 	NxNetwork(13, "Nickelodeon", "/ikZXxg6GnwpzqiZbRPhJGaZapqB.png"),
-	NxNetwork(3353, "Peacock", "/gIAcGTjKKr0KOHL5s4O36roJ8p7.png"),
+	NxNetwork(3353, "Peacock", "/gIAcGTjKKr0KOHL5s4O36roJ8p7.png", 386),
 )
 
 @Composable
@@ -229,21 +229,27 @@ internal fun NxNetworksRowView(title: String) {
 class NxNetworkFragment : Fragment() {
 	override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) = content {
 		val id = remember { arguments?.getInt("NetworkId") ?: 0 }
+		val movieProvider = remember { nxNetworks.firstOrNull { it.id == id }?.movieProvider }
 		val name = remember { arguments?.getString("NetworkName").orEmpty() }
 		val backgroundService = koinInject<BackgroundService>()
 		LaunchedEffect(Unit) { backgroundService.clearBackgrounds() }
 		JellyfinTheme {
 			Box(Modifier.fillMaxSize().background(Nx.Bg)) {
 				NxRowsContent(emptyText = "Nothing found for $name", billboardTop = 70.dp) {
-					listOf(
-						NxRowData.Paged("$name on your server", NxEndCard.LoadMore) { page ->
+					listOfNotNull(
+						NxRowData.Paged("$name shows on your server", NxEndCard.LoadMore) { page ->
 							NxData.page(listOf(BaseItemKind.SERIES), page * 20, studio = name).asCards()
 						},
-						NxRowData.Paged("Popular on $name", NxEndCard.LoadMore) { page ->
+						NxRowData.Paged("$name movies on your server", NxEndCard.LoadMore) { page ->
+							NxData.page(listOf(BaseItemKind.MOVIE), page * 20, studio = name).asCards()
+						},
+						NxRowData.Paged("Popular $name shows", NxEndCard.LoadMore) { page ->
 							NxSeerr.byNetwork(id, page + 1).asSeerrCards(hideAvailable = false)
 						},
-						NxRowData.Paged("Top rated on $name", NxEndCard.LoadMore) { page ->
-							NxSeerr.byNetwork(id, page + 3).asSeerrCards(hideAvailable = false)
+						movieProvider?.let { provider ->
+							NxRowData.Paged("Movies on $name", NxEndCard.LoadMore) { page ->
+								NxSeerr.byWatchProvider(provider, page + 1).asSeerrCards(hideAvailable = false)
+							}
 						},
 					)
 				}
