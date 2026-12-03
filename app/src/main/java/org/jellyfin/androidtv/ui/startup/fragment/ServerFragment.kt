@@ -6,6 +6,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
@@ -68,104 +70,68 @@ class ServerFragment : Fragment() {
 			return null
 		}
 
-		_binding = FragmentServerBinding.inflate(inflater, container, false)
-
-		val userAdapter = UserAdapter(requireContext(), server, startupViewModel, authenticationRepository, serverUserRepository)
-		userAdapter.onItemPressed = { user ->
-			startupViewModel.authenticate(server, user).onEach { state ->
-				when (state) {
-					// Ignored states
-					AuthenticatingState -> Unit
-					AuthenticatedState -> Unit
-					// Actions
-					RequireSignInState -> navigateFragment<UserLoginFragment>(createBundle {
-						putString(UserLoginFragment.ARG_SERVER_ID, server.id.toString())
-						putString(UserLoginFragment.ARG_USERNAME, user.name)
-					})
-					// Errors
-					ServerUnavailableState,
-					is ApiClientErrorLoginState -> Toast.makeText(context, R.string.server_connection_failed, Toast.LENGTH_LONG).show()
-
-					is ServerVersionNotSupported -> Toast.makeText(
-						context,
-						getString(
-							R.string.server_issue_outdated_version,
-							state.server.version,
-							ServerRepository.recommendedServerVersion.toString()
-						),
-						Toast.LENGTH_LONG
-					).show()
-				}
-			}.launchIn(lifecycleScope)
-		}
-		binding.users.adapter = userAdapter
-
-		startupViewModel.users
-			.flowWithLifecycle(viewLifecycleOwner.lifecycle, Lifecycle.State.STARTED)
-			.onEach { users ->
-				userAdapter.items = users
-
-				binding.users.isFocusable = users.any()
-				binding.noUsersWarning.isVisible = users.isEmpty()
-				binding.root.requestFocus()
-			}.launchIn(viewLifecycleOwner.lifecycleScope)
-
 		startupViewModel.loadUsers(server)
-
-		onServerChange(server)
 
 		lifecycleScope.launch {
 			lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-				val updated = startupViewModel.updateServer(server)
-				if (updated) startupViewModel.getServer(server.id)?.let(::onServerChange)
+				startupViewModel.updateServer(server)
 			}
 		}
 
-		return binding.root
+		// Notflix: "Who's watching?" profile picker
+		return androidx.compose.ui.platform.ComposeView(requireContext()).apply {
+			setContent {
+				org.jellyfin.androidtv.ui.base.JellyfinTheme {
+					val users by startupViewModel.users.collectAsState()
+					org.jellyfin.androidtv.ui.notflix.NxProfilesScreen(
+						users = users,
+						imageFor = { user -> startupViewModel.getUserImage(server, user) },
+						onUser = { user -> onUserPressed(server, user) },
+						onAddProfile = {
+							navigateFragment<UserLoginFragment>(
+								args = createBundle {
+									putString(UserLoginFragment.ARG_SERVER_ID, server.id.toString())
+									putString(UserLoginFragment.ARG_USERNAME, null)
+								}
+							)
+						},
+						onChangeServer = { navigateFragment<SelectServerFragment>(keepToolbar = true) },
+						serverName = server.name,
+					)
+				}
+			}
+		}
+	}
+
+	private fun onUserPressed(server: Server, user: User) {
+		startupViewModel.authenticate(server, user).onEach { state ->
+			when (state) {
+				AuthenticatingState -> Unit
+				AuthenticatedState -> Unit
+				RequireSignInState -> navigateFragment<UserLoginFragment>(createBundle {
+					putString(UserLoginFragment.ARG_SERVER_ID, server.id.toString())
+					putString(UserLoginFragment.ARG_USERNAME, user.name)
+				})
+				ServerUnavailableState,
+				is ApiClientErrorLoginState -> Toast.makeText(context, R.string.server_connection_failed, Toast.LENGTH_LONG).show()
+
+				is ServerVersionNotSupported -> Toast.makeText(
+					context,
+					getString(
+						R.string.server_issue_outdated_version,
+						state.server.version,
+						ServerRepository.recommendedServerVersion.toString()
+					),
+					Toast.LENGTH_LONG
+				).show()
+			}
+		}.launchIn(lifecycleScope)
 	}
 
 	override fun onDestroyView() {
 		super.onDestroyView()
 
 		_binding = null
-	}
-
-	private fun onServerChange(server: Server) {
-		binding.loginDisclaimer.text = server.loginDisclaimer?.let { markdownRenderer.toMarkdownSpanned(it) }
-
-		binding.serverButton.apply {
-			state = ServerButtonView.State.EDIT
-			name = server.name
-			address = server.address
-			version = server.version
-		}
-
-		binding.addUserButton.setOnClickListener {
-			navigateFragment<UserLoginFragment>(
-				args = createBundle {
-					putString(UserLoginFragment.ARG_SERVER_ID, server.id.toString())
-					putString(UserLoginFragment.ARG_USERNAME, null)
-				}
-			)
-		}
-
-		binding.serverButton.setOnClickListener {
-			navigateFragment<SelectServerFragment>(keepToolbar = true)
-		}
-
-		if (!server.versionSupported) {
-			binding.notification.isVisible = true
-			binding.notification.text = getString(
-				R.string.server_unsupported_notification,
-				server.version,
-				ServerRepository.recommendedServerVersion.toString(),
-			)
-		} else if (!server.setupCompleted) {
-			binding.notification.isVisible = true
-			binding.notification.text = getString(R.string.server_setup_incomplete)
-		} else {
-			binding.notification.isGone = true
-		}
 	}
 
 	private inline fun <reified F : Fragment> navigateFragment(

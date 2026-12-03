@@ -53,61 +53,20 @@ class UserLoginFragment : Fragment() {
 		container: ViewGroup?,
 		savedInstanceState: Bundle?
 	): View {
-		_binding = FragmentUserLoginBinding.inflate(inflater, container, false)
-
-		binding.cancel.setOnClickListener { parentFragmentManager.popBackStack() }
-		binding.useCredentials.setOnClickListener { setLoginMethod<UserLoginCredentialsFragment>() }
-		binding.useQuickconnect.setOnClickListener { setLoginMethod<UserLoginQuickConnectFragment>() }
-
-		return binding.root
-	}
-
-	override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-		super.onViewCreated(view, savedInstanceState)
-
 		userLoginViewModel.clearLoginState()
+		backgroundService.clearBackgrounds()
 
-		// Open initial fragment
-		if (skipQuickConnect) setLoginMethod<UserLoginCredentialsFragment>()
-		else setLoginMethod<UserLoginQuickConnectFragment>()
-
-		lifecycleScope.launch {
-			viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-				// Update "connecting to ..." text and background
-				userLoginViewModel.server.onEach { server ->
-					val name = server?.name ?: "Jellyfin"
-					binding.subtitle.text = getString(R.string.login_connect_to, name)
-
-					if (server != null) backgroundService.setBackground(server)
-					else backgroundService.clearBackgrounds()
-				}.launchIn(this)
-
-				// Disable QuickConnect when unavailable
-				userLoginViewModel.quickConnectState.onEach { state ->
-					binding.useQuickconnect.isEnabled = state != UnavailableQuickConnectState
-					if (state == UnavailableQuickConnectState) setLoginMethod<UserLoginCredentialsFragment>()
-				}.launchIn(this)
+		// Notflix: single sign-in screen (credentials and Quick Connect)
+		return androidx.compose.ui.platform.ComposeView(requireContext()).apply {
+			setContent {
+				org.jellyfin.androidtv.ui.base.JellyfinTheme {
+					org.jellyfin.androidtv.ui.notflix.NxLoginScreen(
+						viewModel = userLoginViewModel,
+						onCancel = { parentFragmentManager.popBackStack() },
+					)
+				}
 			}
 		}
 	}
 
-	override fun onDestroyView() {
-		super.onDestroyView()
-
-		_binding = null
-	}
-
-	private inline fun <reified T : Fragment> setLoginMethod() {
-		val currentFragment = childFragmentManager.findFragmentByTag(TAG_LOGIN_METHOD)
-		if (currentFragment is T) return
-
-		childFragmentManager.commit {
-			setTransition(FragmentTransaction.TRANSIT_FRAGMENT_FADE)
-			replace<T>(binding.loginMethod.id, TAG_LOGIN_METHOD)
-		}
-
-		// Hide button for active fragment
-		binding.useCredentials.isVisible = T::class != UserLoginCredentialsFragment::class
-		binding.useQuickconnect.isVisible = T::class != UserLoginQuickConnectFragment::class
-	}
 }

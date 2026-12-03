@@ -43,6 +43,7 @@ import org.jellyfin.androidtv.data.repository.CustomMessageRepository;
 import org.jellyfin.androidtv.data.service.BackgroundService;
 import org.jellyfin.androidtv.databinding.OverlayTvGuideBinding;
 import org.jellyfin.androidtv.databinding.VlcPlayerInterfaceBinding;
+import org.jellyfin.androidtv.ui.notflix.NxPlayerUi;
 import org.jellyfin.androidtv.ui.GuideChannelHeader;
 import org.jellyfin.androidtv.ui.GuidePagingButton;
 import org.jellyfin.androidtv.ui.HorizontalScrollViewListener;
@@ -197,6 +198,11 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         binding.getRoot().addView(tvGuideBinding.getRoot());
         tvGuideBinding.getRoot().setVisibility(View.GONE);
 
+        // Notflix: Compose player controls replace the leanback overlay and top panel
+        binding.topPanel.setVisibility(View.GONE);
+        NxPlayerUi.hide();
+        binding.getRoot().addView(NxPlayerUi.createOverlay(requireContext(), this));
+
         binding.getRoot().setOnTouchListener((v, event) -> {
             //and then manage our fade timer
             if (mFadeEnabled) startFadeTimer();
@@ -230,6 +236,7 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         super.onDestroyView();
 
         binding = null;
+        NxPlayerUi.hide();
         // To fix race condition in hide timer
         mIsVisible = false;
     }
@@ -588,13 +595,16 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
 
                     if (!mIsVisible) {
                         if (!playbackControllerContainer.getValue().getPlaybackController().isLiveTv()) {
+                            PlaybackController pc = playbackControllerContainer.getValue().getPlaybackController();
                             if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                                setFadingEnabled(true);
+                                pc.seek(pc.getCurrentPosition() + 10_000);
+                                leanbackOverlayFragment.showControlsOverlay(true);
                                 return true;
                             }
 
                             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                                setFadingEnabled(true);
+                                pc.seek(Math.max(0, pc.getCurrentPosition() - 10_000));
+                                leanbackOverlayFragment.showControlsOverlay(true);
                                 return true;
                             }
                         }
@@ -604,6 +614,7 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
                             // if the player is playing and the overlay is hidden, this will pause
                             // if the player is paused and then 'back' is pressed to hide the overlay, this will play
                             playbackControllerContainer.getValue().getPlaybackController().playPause();
+                            leanbackOverlayFragment.showControlsOverlay(true);
                             return true;
                         }
                     }
@@ -718,7 +729,6 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         // Already showing!
         if (mIsVisible) return;
 
-        binding.topPanel.startAnimation(slideDown);
         mIsVisible = true;
         binding.skipOverlay.setSkipUiEnabled(!mIsVisible && !mGuideVisible && !mPopupPanelVisible);
     }
@@ -728,8 +738,17 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         if (!mIsVisible) return;
 
         mIsVisible = false;
-        binding.topPanel.startAnimation(fadeOut);
         binding.skipOverlay.setSkipUiEnabled(!mIsVisible && !mGuideVisible && !mPopupPanelVisible);
+    }
+
+    /** Called by the Notflix overlay to close itself and hand focus back to the player. */
+    public void nxHideOverlay() {
+        if (leanbackOverlayFragment != null) {
+            leanbackOverlayFragment.hideOverlay();
+            View lbView = leanbackOverlayFragment.getView();
+            if (lbView != null) lbView.requestFocus();
+        }
+        NxPlayerUi.hide();
     }
 
     private void showChapterPanel() {

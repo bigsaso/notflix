@@ -10,6 +10,7 @@ import androidx.annotation.Nullable;
 import androidx.leanback.app.PlaybackSupportFragment;
 
 import org.jellyfin.androidtv.preference.UserPreferences;
+import org.jellyfin.androidtv.ui.notflix.NxPlayerUi;
 import org.jellyfin.androidtv.preference.UserSettingPreferences;
 import org.jellyfin.androidtv.ui.playback.CustomPlaybackOverlayFragment;
 import org.jellyfin.androidtv.ui.playback.PlaybackController;
@@ -62,15 +63,22 @@ public class LeanbackOverlayFragment extends PlaybackSupportFragment {
     @Override
     public void showControlsOverlay(boolean runAnimation) {
         if (shouldShowOverlay) {
-            super.showControlsOverlay(runAnimation);
+            // Notflix: show the Compose overlay instead of the leanback controls
+            NxPlayerUi.show();
             playerAdapter.getMasterOverlayFragment().show();
+            // The Compose overlay handles its own auto-hide
+            playerAdapter.getMasterOverlayFragment().setFadingEnabled(false);
         }
     }
 
     @Override
     public void hideControlsOverlay(boolean runAnimation) {
         super.hideControlsOverlay(runAnimation);
-        playerAdapter.getMasterOverlayFragment().hide();
+        NxPlayerUi.hide();
+        if (playerAdapter != null && playerAdapter.getMasterOverlayFragment() != null)
+            playerAdapter.getMasterOverlayFragment().hide();
+        View root = getView();
+        if (root != null) root.requestFocus();
     }
 
     public void updateCurrentPosition() {
