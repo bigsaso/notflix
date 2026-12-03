@@ -4,6 +4,9 @@
     android:viewportWidth="320"
     android:viewportHeight="180">
     <path
-        android:fillColor="#000B25"
+        android:fillColor="#0B0B0D"
         android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="@color/notflix_accent"
+        android:pathData="M0,177h320v3h-320z" />
 </vector>
