@@ -34,7 +34,8 @@ fun HomeHero(item: BaseItemDto?, modifier: Modifier = Modifier) {
 			.background(Brush.verticalGradient(listOf(Color(0xCC0B0B0D), Color(0x000B0B0D))))
 			.padding(horizontal = 48.dp, vertical = 8.dp)
 	) {
-		if (item != null) {
+		val isLibraryTile = item?.type == BaseItemKind.COLLECTION_FOLDER || item?.type == BaseItemKind.USER_VIEW
+		if (item != null && !isLibraryTile) {
 			val isEpisode = item.type == BaseItemKind.EPISODE
 			val title = if (isEpisode) item.seriesName ?: item.name.orEmpty() else item.name.orEmpty()
 			val episodeLine = if (isEpisode) buildString {

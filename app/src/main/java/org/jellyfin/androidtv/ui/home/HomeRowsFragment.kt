@@ -125,6 +125,9 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 				HomeSectionType.NONE -> Unit
 			}
 
+			// Netflix-style: the library tiles go last so content rows come first
+			rows.sortBy { it is HomeFragmentViewsRow }
+
 			// Add sections to layout
 			withContext(Dispatchers.Main) {
 				val cardPresenter = CardPresenter()
