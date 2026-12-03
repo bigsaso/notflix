@@ -33,6 +33,14 @@ android {
 	}
 
 	signingConfigs {
+		// Fixed debug key so CI builds update in place without losing app data
+		getByName("debug") {
+			storeFile = file("notflix-debug.keystore")
+			storePassword = "android"
+			keyAlias = "androiddebugkey"
+			keyPassword = "android"
+		}
+
 		val keystoreFile = getProperty("keystore.file")
 		val keystorePassword = getProperty("keystore.password")
 		val signingKeyAlias = getProperty("signing.key.alias")
