@@ -30,8 +30,8 @@ fun HomeHero(item: BaseItemDto?, modifier: Modifier = Modifier) {
 	Box(
 		modifier = modifier
 			.fillMaxWidth()
-			.height(150.dp)
-			.background(Brush.verticalGradient(listOf(Color(0xCC0B0B0D), Color(0x000B0B0D))))
+			.height(170.dp)
+			.background(Brush.horizontalGradient(0f to Color(0x990B0B0D), 0.6f to Color(0x000B0B0D)))
 			.padding(horizontal = 48.dp, vertical = 8.dp)
 	) {
 		val isLibraryTile = item?.type == BaseItemKind.COLLECTION_FOLDER || item?.type == BaseItemKind.USER_VIEW
@@ -60,9 +60,10 @@ fun HomeHero(item: BaseItemDto?, modifier: Modifier = Modifier) {
 				Text(
 					text = title,
 					color = Color.White,
-					fontSize = 30.sp,
+					fontSize = 28.sp,
+					lineHeight = 32.sp,
 					fontWeight = FontWeight.Bold,
-					maxLines = 1,
+					maxLines = 2,
 					overflow = TextOverflow.Ellipsis,
 				)
 				if (!episodeLine.isNullOrEmpty()) {
@@ -89,7 +90,7 @@ fun HomeHero(item: BaseItemDto?, modifier: Modifier = Modifier) {
 						color = HeroMuted,
 						fontSize = 13.sp,
 						lineHeight = 18.sp,
-						maxLines = 3,
+						maxLines = 2,
 						overflow = TextOverflow.Ellipsis,
 					)
 				}
