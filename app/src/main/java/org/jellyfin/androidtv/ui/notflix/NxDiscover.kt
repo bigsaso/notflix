@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -159,12 +163,85 @@ fun NxSeerrRow(label: String, titles: List<SeerrTitle>, onFocus: (SeerrTitle) ->
 	Column {
 		NxSectionTitle(label, Modifier.padding(start = Nx.Pad, bottom = 7.dp))
 		LazyRow(
+			state = nxRowState(label),
 			horizontalArrangement = Arrangement.spacedBy(12.dp),
 			contentPadding = PaddingValues(horizontal = Nx.Pad, vertical = 6.dp),
 		) {
-			items(titles, key = { "${it.mediaType}-${it.tmdbId}" }) { title ->
-				NxSeerrCard(title, onClick = { scope.launch { NxSeerrNav.open(title) } }, onFocus = { onFocus(title) })
+			itemsIndexed(titles, key = { _, it -> "${it.mediaType}-${it.tmdbId}" }) { index, title ->
+				NxSeerrCard(
+					title,
+					modifier = Modifier.nxRestore(label, "s-${title.mediaType}-${title.tmdbId}", index),
+					onClick = { scope.launch { NxSeerrNav.open(title) } },
+					onFocus = { onFocus(title) },
+				)
 			}
+		}
+	}
+}
+
+/** Netflix-style Top 10: big rank numbers next to posters. */
+@Composable
+fun NxTop10RowView(label: String, titles: List<SeerrTitle>, onFocus: (SeerrTitle) -> Unit = {}) {
+	val scope = rememberCoroutineScope()
+	Column {
+		NxSectionTitle(label, Modifier.padding(start = Nx.Pad, bottom = 7.dp))
+		LazyRow(
+			state = nxRowState(label),
+			horizontalArrangement = Arrangement.spacedBy(4.dp),
+			contentPadding = PaddingValues(horizontal = Nx.Pad, vertical = 6.dp),
+		) {
+			itemsIndexed(titles, key = { _, it -> "${it.mediaType}-${it.tmdbId}" }) { index, title ->
+				Row(verticalAlignment = Alignment.Bottom) {
+					val rank = (index + 1).toString()
+					Box {
+						androidx.compose.foundation.text.BasicText(
+							rank,
+							style = androidx.compose.ui.text.TextStyle(
+								fontFamily = Nx.Bebas,
+								fontSize = 104.sp,
+								color = Nx.Bg,
+								letterSpacing = (-4).sp,
+							),
+						)
+						androidx.compose.foundation.text.BasicText(
+							rank,
+							style = androidx.compose.ui.text.TextStyle(
+								fontFamily = Nx.Bebas,
+								fontSize = 104.sp,
+								color = Color(0xFF8A8A94),
+								letterSpacing = (-4).sp,
+								drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f),
+							),
+						)
+					}
+					Box(Modifier.padding(start = 2.dp)) {
+						NxSeerrPosterCard(
+							title,
+							modifier = Modifier.nxRestore(label, "s-${title.mediaType}-${title.tmdbId}", index),
+							onClick = { scope.launch { NxSeerrNav.open(title) } },
+							onFocus = { onFocus(title) },
+						)
+					}
+				}
+			}
+		}
+	}
+}
+
+/** Poster-only card (no caption) with the availability chip. */
+@Composable
+fun NxSeerrPosterCard(title: SeerrTitle, onClick: () -> Unit, modifier: Modifier = Modifier, onFocus: () -> Unit = {}) {
+	NxFocusable(onClick = onClick, onFocus = onFocus, modifier = modifier) { focused ->
+		Box(
+			Modifier
+				.scale(if (focused) 1.05f else 1f)
+				.nxRing(focused, Nx.Radius, 2.dp)
+				.width(64.dp)
+				.height(96.dp)
+				.clip(Nx.Radius)
+		) {
+			NxImage(title.posterUrl(), Modifier.fillMaxSize())
+			if (title.available) NxStatusChip(title, Modifier.align(Alignment.BottomCenter).padding(3.dp))
 		}
 	}
 }
@@ -188,6 +265,18 @@ fun NxSeerrDetailScreen(mediaType: String, tmdbId: Int) {
 	var status by remember { mutableStateOf<String?>(null) }
 	var failed by remember { mutableStateOf(false) }
 	val primaryFocus = remember { FocusRequester() }
+	var showSeasons by remember { mutableStateOf(false) }
+	var selectedSeasons by remember { mutableStateOf(emptySet<Int>()) }
+	val scrollState = rememberScrollState()
+	var headerFocused by remember { mutableStateOf(false) }
+	val backFocus = remember { FocusRequester() }
+
+	// Back: first to the header, then leave. The season picker closes first.
+	BackHandler(enabled = !headerFocused) {
+		scope.launch { scrollState.animateScrollTo(0) }
+		runCatching { backFocus.requestFocus() }
+	}
+	BackHandler(enabled = showSeasons) { showSeasons = false }
 
 	LaunchedEffect(mediaType, tmdbId) {
 		backgroundService.clearBackgrounds()
@@ -200,14 +289,15 @@ fun NxSeerrDetailScreen(mediaType: String, tmdbId: Int) {
 	Box(Modifier.fillMaxSize().background(Nx.Bg)) {
 		val d = details
 		NxBackdropUrl(d?.title?.backdropUrl(1280), 410.dp)
-		Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+		Column(Modifier.fillMaxSize().verticalScroll(scrollState)) {
 			Row(
 				verticalAlignment = Alignment.CenterVertically,
 				modifier = Modifier
 					.fillMaxWidth()
-					.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp),
+					.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp)
+					.onFocusChanged { headerFocused = it.hasFocus },
 			) {
-				NxBackPill(onClick = { NxNav.back() })
+				NxBackPill(onClick = { NxNav.back() }, modifier = Modifier.focusRequester(backFocus))
 				Spacer(Modifier.weight(1f))
 				NxBrand(22.sp)
 			}
@@ -267,46 +357,77 @@ fun NxSeerrDetailScreen(mediaType: String, tmdbId: Int) {
 				)
 				if (d.cast.isNotEmpty()) Text("Starring ${d.cast.joinToString(", ")}", color = Nx.Dim, fontSize = 10.5.sp, maxLines = 1)
 
+				val requestable = d.seasonList.filter { it.requestable }.map { it.number }
+				fun doRequest(seasons: List<Int>?) {
+					if (requesting) return
+					requesting = true
+					scope.launch {
+						status = try {
+							NxSeerr.request(title, seasons)
+							details = NxSeerr.details(mediaType, tmdbId) ?: d.copy(title = title.copy(status = SeerrTitle.STATUS_PENDING))
+							val what = when {
+								!title.isTv -> "Requested"
+								seasons == null -> "Requested all seasons"
+								seasons.size == 1 -> "Requested season ${seasons.first()}"
+								else -> "Requested seasons ${seasons.joinToString(", ")}"
+							}
+							"$what. It'll show up in your library when it's ready."
+						} catch (error: Exception) {
+							"Request failed: ${error.message ?: "unknown error"}"
+						}
+						requesting = false
+						showSeasons = false
+					}
+				}
+
 				Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.padding(top = 5.dp)) {
-					when {
-						title.available -> NxButton(
+					val canRequest = if (title.isTv) requestable.isNotEmpty() || (d.seasonList.isEmpty() && !title.available && !title.requested)
+					else !title.available && !title.requested
+					var focusUsed = false
+					fun primary(): Modifier = if (!focusUsed) {
+						focusUsed = true
+						Modifier.focusRequester(primaryFocus)
+					} else Modifier
+
+					if (title.available) {
+						NxButton(
 							text = "Open in library",
 							icon = R.drawable.nx_play,
 							primary = true,
 							onClick = { scope.launch { NxSeerrNav.open(title) } },
-							modifier = Modifier.focusRequester(primaryFocus),
+							modifier = primary(),
 						)
-
-						title.requested -> NxButton(
-							text = "Requested",
-							icon = R.drawable.nx_check,
-							onClick = { context.nxToast("Already requested. It'll show up in your library when it's ready.") },
-							modifier = Modifier.focusRequester(primaryFocus),
-						)
-
-						else -> NxButton(
+					}
+					if (canRequest) {
+						val allMissing = title.isTv && requestable.size < d.seasonList.size
+						NxButton(
 							text = when {
-								requesting -> "Requesting…"
-								title.isTv -> "Request all seasons"
-								else -> "Request"
+								requesting -> "Requesting\u2026"
+								!title.isTv -> "Request"
+								allMissing -> "Request missing seasons"
+								else -> "Request all seasons"
 							},
 							icon = R.drawable.nx_plus,
 							accent = true,
-							onClick = {
-								if (requesting) return@NxButton
-								requesting = true
-								scope.launch {
-									status = try {
-										NxSeerr.request(title)
-										details = d.copy(title = title.copy(status = SeerrTitle.STATUS_PENDING))
-										"Requested. It'll show up in your library when it's ready."
-									} catch (error: Exception) {
-										"Request failed: ${error.message ?: "unknown error"}"
-									}
-									requesting = false
-								}
-							},
-							modifier = Modifier.focusRequester(primaryFocus),
+							onClick = { doRequest(if (!title.isTv) null else if (allMissing) requestable else null) },
+							modifier = primary(),
+						)
+						if (title.isTv && d.seasonList.size > 1) {
+							NxButton(
+								text = "Choose seasons",
+								icon = R.drawable.nx_tune,
+								onClick = {
+									selectedSeasons = emptySet()
+									showSeasons = true
+								},
+							)
+						}
+					} else if (!title.available) {
+						NxButton(
+							text = "Requested",
+							icon = R.drawable.nx_check,
+							onClick = { context.nxToast("Already requested. It'll show up in your library when it's ready.") },
+							modifier = primary(),
 						)
 					}
 				}
@@ -319,8 +440,74 @@ fun NxSeerrDetailScreen(mediaType: String, tmdbId: Int) {
 				}
 			}
 		}
+
+		// Season picker
+		val d2 = details
+		if (showSeasons && d2 != null) {
+			val firstFocus = remember { FocusRequester() }
+			LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+			Box(Modifier.fillMaxSize().background(Color(0x99000000))) {
+				NxPanel(
+					title = "Choose seasons",
+					modifier = Modifier
+						.align(Alignment.TopEnd)
+						.padding(top = 60.dp, end = Nx.Pad),
+				) {
+					androidx.compose.foundation.lazy.LazyColumn(Modifier.androidx_heightMax()) {
+						items(d2.seasonList, key = { it.number }) { season ->
+							NxPanelRow(
+								label = season.name,
+								tag = when {
+									season.available -> "In library"
+									season.requested -> "Requested"
+									else -> season.episodes?.let { "$it episodes" }
+								},
+								selected = season.number in selectedSeasons,
+								onClick = {
+									if (!season.requestable) context.nxToast("${season.name} is already ${if (season.available) "in your library" else "requested"}")
+									else selectedSeasons = if (season.number in selectedSeasons) selectedSeasons - season.number else selectedSeasons + season.number
+								},
+								modifier = if (season == d2.seasonList.first()) Modifier.focusRequester(firstFocus) else Modifier,
+							)
+						}
+					}
+					Box(Modifier.padding(top = 8.dp)) {
+						NxButton(
+							text = when {
+								requesting -> "Requesting\u2026"
+								selectedSeasons.isEmpty() -> "Pick seasons above"
+								selectedSeasons.size == 1 -> "Request 1 season"
+								else -> "Request ${selectedSeasons.size} seasons"
+							},
+							icon = R.drawable.nx_plus,
+							accent = selectedSeasons.isNotEmpty(),
+							onClick = {
+								if (selectedSeasons.isEmpty()) return@NxButton
+								if (requesting) return@NxButton
+								requesting = true
+								scope.launch {
+									val seasons = selectedSeasons.sorted()
+									status = try {
+										NxSeerr.request(d2.title, seasons)
+										details = NxSeerr.details(mediaType, tmdbId) ?: d2
+										"Requested ${if (seasons.size == 1) "season ${seasons.first()}" else "seasons ${seasons.joinToString(", ")}"}. It'll show up in your library when it's ready."
+									} catch (error: Exception) {
+										"Request failed: ${error.message ?: "unknown error"}"
+									}
+									requesting = false
+									showSeasons = false
+									runCatching { primaryFocus.requestFocus() }
+								}
+							},
+						)
+					}
+				}
+			}
+		}
 	}
 }
+
+private fun Modifier.androidx_heightMax(): Modifier = this.heightIn(max = 300.dp)
 
 /** Backdrop from a URL with the same fades as [NxBackdrop]. */
 @Composable

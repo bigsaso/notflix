@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -189,6 +190,14 @@ fun NxDetailScreen(itemId: UUID) {
 		episodes = NxData.episodes(sid, season.id)
 	}
 
+	val scrollState = rememberScrollState()
+	var headerFocused by remember { mutableStateOf(false) }
+	val backFocus = remember { FocusRequester() }
+	// Back: first to the header, then leave. The subtitle panel closes first.
+	BackHandler(enabled = !headerFocused) {
+		scope.launch { scrollState.animateScrollTo(0) }
+		runCatching { backFocus.requestFocus() }
+	}
 	BackHandler(enabled = showSubtitles) { showSubtitles = false }
 
 	val main = item
@@ -199,15 +208,16 @@ fun NxDetailScreen(itemId: UUID) {
 		Column(
 			Modifier
 				.fillMaxSize()
-				.verticalScroll(rememberScrollState())
+				.verticalScroll(scrollState)
 		) {
 			Row(
 				verticalAlignment = Alignment.CenterVertically,
 				modifier = Modifier
 					.fillMaxWidth()
-					.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp),
+					.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp)
+					.onFocusChanged { headerFocused = it.hasFocus },
 			) {
-				NxBackPill(onClick = { NxNav.back() })
+				NxBackPill(onClick = { NxNav.back() }, modifier = Modifier.focusRequester(backFocus))
 				Spacer(Modifier.weight(1f))
 				NxBrand(22.sp)
 			}

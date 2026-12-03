@@ -62,12 +62,19 @@ data class SeerrTitle(
 	}
 }
 
+data class SeerrSeason(val number: Int, val name: String, val episodes: Int?, val status: Int) {
+	val available get() = status == SeerrTitle.STATUS_AVAILABLE || status == SeerrTitle.STATUS_PARTIAL
+	val requested get() = status == SeerrTitle.STATUS_PENDING || status == SeerrTitle.STATUS_PROCESSING
+	val requestable get() = !available && !requested
+}
+
 data class SeerrDetails(
 	val title: SeerrTitle,
 	val runtime: Int?,
 	val seasons: Int?,
 	val genres: List<String>,
 	val cast: List<String>,
+	val seasonList: List<SeerrSeason> = emptyList(),
 )
 
 /** Minimal Seerr client (works with Seerr, Jellyseerr and Overseerr). */
@@ -155,6 +162,12 @@ object NxSeerr {
 	}
 
 	suspend fun trending(page: Int = 1) = safe(emptyList()) { parseResults(call("/discover/trending?page=$page")) }
+	/** This week's most popular movies or shows ("movie" or "tv"). */
+	suspend fun trendingOf(mediaType: String) = safe(emptyList()) {
+		parseResults(call("/discover/trending?page=1&mediaType=$mediaType&timeWindow=week"), mediaType)
+			.filter { it.mediaType == mediaType }
+	}
+
 	suspend fun popularMovies(page: Int = 1) = safe(emptyList()) { parseResults(call("/discover/movies?page=$page"), "movie") }
 	suspend fun popularTv(page: Int = 1) = safe(emptyList()) { parseResults(call("/discover/tv?page=$page"), "tv") }
 	suspend fun upcomingMovies(page: Int = 1) = safe(emptyList()) { parseResults(call("/discover/movies/upcoming?page=$page"), "movie") }
@@ -171,6 +184,17 @@ object NxSeerr {
 	suspend fun details(mediaType: String, tmdbId: Int): SeerrDetails? = safe(null) {
 		val obj = call("/$mediaType/$tmdbId").jsonObject
 		val title = parseTitle(obj, mediaType) ?: return@safe null
+		val seasonStatus = (((obj["mediaInfo"] as? JsonObject)?.get("seasons") as? JsonArray).orEmpty())
+			.mapNotNull { it as? JsonObject }
+			.mapNotNull { s -> s.int("seasonNumber")?.let { it to (s.int("status") ?: 0) } }
+			.toMap()
+		val seasonList = ((obj["seasons"] as? JsonArray).orEmpty())
+			.mapNotNull { it as? JsonObject }
+			.mapNotNull { s ->
+				val number = s.int("seasonNumber") ?: return@mapNotNull null
+				if (number == 0) return@mapNotNull null
+				SeerrSeason(number, s.str("name") ?: "Season $number", s.int("episodeCount"), seasonStatus[number] ?: 0)
+			}
 		SeerrDetails(
 			title = title,
 			runtime = obj.int("runtime") ?: ((obj["episodeRunTime"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.intOrNull,
@@ -178,6 +202,7 @@ object NxSeerr {
 			genres = ((obj["genres"] as? JsonArray).orEmpty()).mapNotNull { (it as? JsonObject)?.str("name") },
 			cast = (((obj["credits"] as? JsonObject)?.get("cast") as? JsonArray).orEmpty())
 				.take(4).mapNotNull { (it as? JsonObject)?.str("name") },
+			seasonList = seasonList,
 		)
 	}
 
@@ -279,12 +304,15 @@ object NxSeerr {
 		}
 	}
 
-	/** Request a title. TV shows request every season. */
-	suspend fun request(title: SeerrTitle) {
+	/** Request a title. For shows, [seasons] picks seasons; null means every season. */
+	suspend fun request(title: SeerrTitle, seasons: List<Int>? = null) {
 		val body = buildJsonObject {
 			put("mediaType", title.mediaType)
 			put("mediaId", title.tmdbId)
-			if (title.isTv) put("seasons", "all")
+			if (title.isTv) {
+				if (seasons == null) put("seasons", "all")
+				else put("seasons", JsonArray(seasons.map { JsonPrimitive(it) }))
+			}
 		}
 		call("/request", "POST", body)
 	}

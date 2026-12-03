@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,7 +70,14 @@ import org.koin.compose.viewmodel.koinActivityViewModel
 enum class NxTab(val label: String) { HOME("Home"), MOVIES("Movies"), SHOWS("Shows"), NEW("New & Popular"), MY_LIST("My List") }
 
 @Composable
-fun NxTopNav(active: NxTab?, onTab: (NxTab) -> Unit, modifier: Modifier = Modifier) {
+fun NxTopNav(
+	active: NxTab?,
+	onTab: (NxTab) -> Unit,
+	modifier: Modifier = Modifier,
+	tabFocus: FocusRequester? = null,
+	onNavFocus: (Boolean) -> Unit = {},
+) {
+	val api = koinInject<ApiClient>()
 	val activity = LocalActivity.current
 	val userRepository = koinInject<UserRepository>()
 	val user by userRepository.currentUser.collectAsState()
@@ -82,13 +90,19 @@ fun NxTopNav(active: NxTab?, onTab: (NxTab) -> Unit, modifier: Modifier = Modifi
 		modifier = modifier
 			.fillMaxWidth()
 			.height(50.dp)
-			.padding(horizontal = Nx.Pad),
+			.padding(horizontal = Nx.Pad)
+			.onFocusChanged { onNavFocus(it.hasFocus) },
 	) {
 		NxBrand(26.sp)
 		Spacer(Modifier.width(28.dp))
 		Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-			NxTab.entries.forEach { tab ->
-				NxFocusable(onClick = { onTab(tab) }) { focused ->
+			NxTab.entries.forEachIndexed { i, tab ->
+				NxFocusable(
+					onClick = { onTab(tab) },
+					modifier = Modifier
+						.nxRestore("nav", tab.name, i)
+						.let { if (tab == active && tabFocus != null) it.focusRequester(tabFocus) else it },
+				) { focused ->
 					val selected = tab == active
 					Column(
 						horizontalAlignment = Alignment.CenterHorizontally,
@@ -120,9 +134,25 @@ fun NxTopNav(active: NxTab?, onTab: (NxTab) -> Unit, modifier: Modifier = Modifi
 		}
 		Spacer(Modifier.weight(1f))
 		Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-			NxCircleButton(R.drawable.nx_search, onClick = { NxNav.search() })
-			NxCircleButton(R.drawable.nx_gear, onClick = { settingsViewModel.show() })
+			NxCircleButton(R.drawable.nx_search, onClick = { NxNav.search() }, modifier = Modifier.nxRestore("nav", "search", 10))
+			NxCircleButton(R.drawable.nx_gear, onClick = { settingsViewModel.show() }, modifier = Modifier.nxRestore("nav", "settings", 11))
+			val avatar = remember(user?.id, user?.primaryImageTag) {
+				user?.let { u ->
+					u.primaryImageTag?.let { tag ->
+						org.jellyfin.androidtv.util.apiclient.JellyfinImage(
+							item = u.id,
+							source = org.jellyfin.androidtv.util.apiclient.JellyfinImageSource.USER,
+							type = org.jellyfin.sdk.model.api.ImageType.PRIMARY,
+							tag = tag,
+							blurHash = null,
+							aspectRatio = null,
+							index = null,
+						).getUrl(api, maxWidth = 120)
+					}
+				}
+			}
 			NxFocusable(onClick = {
+				NxMemory.clear()
 				mediaManager.clearAudioQueue()
 				sessionRepository.destroyCurrentSession()
 				activity?.let {
@@ -144,6 +174,7 @@ fun NxTopNav(active: NxTab?, onTab: (NxTab) -> Unit, modifier: Modifier = Modifi
 						fontSize = 13.sp,
 						fontWeight = FontWeight.Bold,
 					)
+					if (avatar != null) NxImage(avatar, Modifier.fillMaxSize())
 				}
 			}
 		}
@@ -156,15 +187,34 @@ fun NxMainScreen() {
 	val backgroundService = koinInject<BackgroundService>()
 	LaunchedEffect(Unit) { backgroundService.clearBackgrounds() }
 
-	var tab by rememberSaveable { mutableStateOf(NxTab.HOME) }
+	var tab by remember { mutableStateOf(NxMemory.tab) }
 	val activity = LocalActivity.current
 	val context = LocalContext.current
 	var lastBack by remember { mutableStateOf(0L) }
+	var navFocused by remember { mutableStateOf(false) }
+	var topSignal by remember { mutableIntStateOf(0) }
+	val tabFocus = remember { FocusRequester() }
+	val scope = rememberCoroutineScope()
 
-	// Back: other tab -> Home, then press twice to exit. Rows hand focus back to the billboard first.
+	fun selectTab(next: NxTab) {
+		tab = next
+		NxMemory.tab = next
+	}
+
+	// Back: content -> header, header on another tab -> Home, then press twice to exit
 	BackHandler {
 		when {
-			tab != NxTab.HOME -> tab = NxTab.HOME
+			!navFocused -> {
+				topSignal++
+				runCatching { tabFocus.requestFocus() }
+			}
+			tab != NxTab.HOME -> {
+				selectTab(NxTab.HOME)
+				scope.launch {
+					kotlinx.coroutines.delay(50)
+					runCatching { tabFocus.requestFocus() }
+				}
+			}
 			System.currentTimeMillis() - lastBack < 2_000 -> activity?.finish()
 			else -> {
 				lastBack = System.currentTimeMillis()
@@ -173,15 +223,21 @@ fun NxMainScreen() {
 		}
 	}
 
-	Box(Modifier.fillMaxSize().background(Nx.Bg)) {
-		when (tab) {
-			NxTab.HOME -> NxHomeContent()
-			NxTab.MOVIES -> key(NxTab.MOVIES) { NxCategoryContent(BaseItemKind.MOVIE) }
-			NxTab.SHOWS -> key(NxTab.SHOWS) { NxCategoryContent(BaseItemKind.SERIES) }
-			NxTab.NEW -> NxDiscoverContent()
-			NxTab.MY_LIST -> NxLibraryContent(title = "My List", parentId = null, kinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES), favoritesOnly = true, topPadding = 50.dp)
+	val screen = NxMemory.screen("tab/${tab.name}")
+	val restore = remember(tab) { FocusRequester() }
+	androidx.compose.runtime.CompositionLocalProvider(LocalNxRestore provides NxRestoreContext(screen, restore)) {
+		Box(Modifier.fillMaxSize().background(Nx.Bg)) {
+			key(tab) {
+				when (tab) {
+					NxTab.HOME -> NxHomeContent(topSignal)
+					NxTab.MOVIES -> NxCategoryContent(BaseItemKind.MOVIE, topSignal)
+					NxTab.SHOWS -> NxCategoryContent(BaseItemKind.SERIES, topSignal)
+					NxTab.NEW -> NxDiscoverContent(topSignal)
+					NxTab.MY_LIST -> NxLibraryContent(title = "My List", parentId = null, kinds = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES), favoritesOnly = true, topPadding = 50.dp, topSignal = topSignal)
+				}
+			}
+			NxTopNav(active = tab, onTab = { selectTab(it) }, tabFocus = tabFocus, onNavFocus = { navFocused = it })
 		}
-		NxTopNav(active = tab, onTab = { tab = it })
 	}
 }
 
@@ -203,9 +259,18 @@ sealed interface NxRowData {
 		val endCard: NxEndCard = NxEndCard.LoadMore,
 		val playOnClick: Boolean = false,
 		val load: suspend (page: Int) -> List<NxCard>,
-	) : NxRowData
+	) : NxRowData {
+		// Loaded pages live here so they survive leaving and coming back to the screen
+		var cards by mutableStateOf<List<NxCard>?>(null)
+		var page by mutableIntStateOf(0)
+		var exhausted by mutableStateOf(false)
+		var loading by mutableStateOf(false)
+	}
 
 	data class Networks(override val title: String) : NxRowData
+
+	/** Netflix-style ranked row. */
+	data class Top10(override val title: String, val items: List<SeerrTitle>) : NxRowData
 }
 
 internal sealed interface NxHero {
@@ -223,24 +288,16 @@ private suspend fun loadHomeRows(context: android.content.Context): List<NxRowDa
 	val favorites = async { NxData.favorites() }
 
 	val seerr = NxSeerr.isConfigured(context)
-	val because = async {
-		if (!seerr) emptyList()
-		else NxData.recentlyWatchedTmdb(2).map { (item, tmdb) ->
-			val type = if (item.type == BaseItemKind.SERIES) "tv" else "movie"
-			NxRowData.Seerr("Because you watched ${item.name.orEmpty()}", NxSeerr.recommendations(type, tmdb))
-		}
-	}
-	val trending = async { if (seerr) NxSeerr.trending() else emptyList() }
+	val topMovies = async { if (seerr) NxSeerr.trendingOf("movie").take(10) else emptyList() }
+	val topShows = async { if (seerr) NxSeerr.trendingOf("tv").take(10) else emptyList() }
 	val requests = async { if (seerr) NxSeerr.myRequests() else emptyList() }
 
-	val becauseRows = because.await()
 	listOfNotNull(
 		NxRowData.Local("Continue Watching", resume.await(), true) { it.continueMeta() },
 		NxRowData.Local("Next Up", nextUp.await(), true) { it.episodeCode()?.let { code -> "$code · ${it.name.orEmpty()}" } },
-		becauseRows.getOrNull(0),
-		NxRowData.Seerr("Trending Now", trending.await()),
+		NxRowData.Top10("Top 10 Movies This Week", topMovies.await()),
 		NxRowData.Local("Recently Added Movies", movies.await(), false),
-		becauseRows.getOrNull(1),
+		NxRowData.Top10("Top 10 Shows This Week", topShows.await()),
 		NxRowData.Local("Recently Added Shows", shows.await(), false),
 		NxRowData.Local("My List", favorites.await(), false),
 	) + seasonalRows(context) + customSeerrRows(context) + listOfNotNull(
@@ -251,6 +308,7 @@ private suspend fun loadHomeRows(context: android.content.Context): List<NxRowDa
 	when (it) {
 		is NxRowData.Local -> it.items.isNotEmpty()
 		is NxRowData.Seerr -> it.items.isNotEmpty()
+		is NxRowData.Top10 -> it.items.isNotEmpty()
 		is NxRowData.Paged, is NxRowData.Networks -> true
 	}
 }
@@ -269,16 +327,18 @@ private suspend fun loadDiscoverRows(): List<NxRowData> = coroutineScope {
 }
 
 @Composable
-private fun NxHomeContent() {
+private fun NxHomeContent(topSignal: Int) {
 	val context = LocalContext.current
 	NxRowsContent(
 		emptyText = "Nothing here yet. Add media to your Jellyfin libraries.",
+		screenKey = "tab/HOME",
+		topSignal = topSignal,
 		load = { loadHomeRows(context) },
 	)
 }
 
 @Composable
-private fun NxDiscoverContent() {
+private fun NxDiscoverContent(topSignal: Int) {
 	val context = LocalContext.current
 	if (!NxSeerr.isConfigured(context)) {
 		Text(
@@ -291,30 +351,73 @@ private fun NxDiscoverContent() {
 	}
 	NxRowsContent(
 		emptyText = "Couldn't reach Seerr. Check the address and API key in Settings \u2192 Seerr.",
+		screenKey = "tab/NEW",
+		topSignal = topSignal,
 		load = { loadDiscoverRows() },
 	)
 }
 
 /** Billboard plus rows. The billboard follows the focused card. */
 @Composable
-internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.unit.Dp = 80.dp, load: suspend () -> List<NxRowData>) {
+internal fun NxRowsContent(
+	emptyText: String,
+	screenKey: String,
+	billboardTop: androidx.compose.ui.unit.Dp = 80.dp,
+	topSignal: Int = 0,
+	load: suspend () -> List<NxRowData>,
+) {
+	val screen = remember(screenKey) { NxMemory.screen(screenKey) }
+	val parent = LocalNxRestore.current
+	val restore = if (parent != null && parent.screen === screen) parent.requester else remember(screenKey) { FocusRequester() }
+	androidx.compose.runtime.CompositionLocalProvider(LocalNxRestore provides NxRestoreContext(screen, restore)) {
+		NxRowsBody(emptyText, screen, restore, billboardTop, topSignal, load)
+	}
+}
+
+@Composable
+private fun NxRowsBody(
+	emptyText: String,
+	screen: NxMemory.Screen,
+	restore: FocusRequester,
+	billboardTop: androidx.compose.ui.unit.Dp,
+	topSignal: Int,
+	load: suspend () -> List<NxRowData>,
+) {
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
-	var rows by remember { mutableStateOf<List<NxRowData>?>(null) }
-	var hero by remember { mutableStateOf<NxHero?>(null) }
+	var rows by remember { mutableStateOf(screen.rows) }
+	var hero by remember { mutableStateOf(screen.hero) }
 	val playFocus = remember { FocusRequester() }
-	var rowsFocused by remember { mutableStateOf(false) }
-	val listState = rememberLazyListState()
+	val listState = rememberLazyListState(initialFirstVisibleItemIndex = screen.columnIndex)
 
-	// First Back from the rows returns to the billboard
-	BackHandler(enabled = rowsFocused) {
-		scope.launch { listState.scrollToItem(0) }
-		runCatching { playFocus.requestFocus() }
+	fun setHero(next: NxHero) {
+		hero = next
+		screen.hero = next
+	}
+
+	LaunchedEffect(topSignal) {
+		if (topSignal > 0) listState.scrollToItem(0)
 	}
 
 	LaunchedEffect(Unit) {
+		val cached = screen.rows
+		if (cached != null) {
+			// Coming back: show the remembered screen and put focus back where it was
+			kotlinx.coroutines.delay(120)
+			val restored = screen.focusKey != null && runCatching { restore.requestFocus() }.isSuccess
+			if (!restored) runCatching { playFocus.requestFocus() }
+
+			// Then refresh quietly, keeping rows that load themselves
+			val fresh = load()
+			val merged = fresh.map { row -> cached.firstOrNull { it.title == row.title && it is NxRowData.Paged } ?: row }
+			rows = merged
+			screen.rows = merged
+			return@LaunchedEffect
+		}
+
 		val loaded = load()
 		rows = loaded
+		screen.rows = loaded
 		if (hero == null) {
 			hero = loaded.firstNotNullOfOrNull { first ->
 				when (first) {
@@ -327,13 +430,13 @@ internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.
 						}
 					}
 					is NxRowData.Networks -> null
+					is NxRowData.Top10 -> NxHero.Seerr(first.title, first.items.first())
 				}
 			}
+			screen.hero = hero
 		}
-	}
-
-	LaunchedEffect(hero != null) {
-		if (hero != null) runCatching { playFocus.requestFocus() }
+		kotlinx.coroutines.delay(60)
+		runCatching { playFocus.requestFocus() }
 	}
 
 	Box(Modifier.fillMaxSize()) {
@@ -378,9 +481,9 @@ internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.
 								icon = R.drawable.nx_play,
 								primary = true,
 								onClick = { NxNav.play(context, item) },
-								modifier = Modifier.focusRequester(playFocus),
+								modifier = Modifier.focusRequester(playFocus).nxRestore("hero", "play", 0),
 							)
-							NxButton(text = "More Info", icon = R.drawable.nx_info, onClick = { NxNav.details(item) })
+							NxButton(text = "More Info", icon = R.drawable.nx_info, onClick = { NxNav.details(item) }, modifier = Modifier.nxRestore("hero", "info", 1))
 						}
 					}
 
@@ -414,7 +517,7 @@ internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.
 											try {
 												NxSeerr.request(title)
 												val updated = title.copy(status = SeerrTitle.STATUS_PENDING)
-												hero = NxHero.Seerr(current.label, updated)
+												setHero(NxHero.Seerr(current.label, updated))
 												rows = rows?.map { r ->
 													if (r is NxRowData.Seerr) r.copy(items = r.items.map { if (it.tmdbId == title.tmdbId && it.mediaType == title.mediaType) updated else it })
 													else r
@@ -425,7 +528,7 @@ internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.
 											}
 										}
 									},
-									modifier = Modifier.focusRequester(playFocus),
+									modifier = Modifier.focusRequester(playFocus).nxRestore("hero", "request", 0),
 								)
 							}
 							NxButton(
@@ -433,7 +536,7 @@ internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.
 								icon = if (title.available) R.drawable.nx_play else R.drawable.nx_info,
 								primary = title.available || title.requested,
 								onClick = { scope.launch { NxSeerrNav.open(title) } },
-								modifier = if (title.available || title.requested) Modifier.focusRequester(playFocus) else Modifier,
+								modifier = (if (title.available || title.requested) Modifier.focusRequester(playFocus) else Modifier).nxRestore("hero", "info", 1),
 							)
 						}
 					}
@@ -452,27 +555,30 @@ internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.
 			contentPadding = PaddingValues(bottom = 300.dp),
 			modifier = Modifier
 				.fillMaxSize()
-				.padding(top = 345.dp)
-				.onFocusChanged { rowsFocused = it.hasFocus },
+				.padding(top = 345.dp),
 		) {
 			itemsIndexed(currentRows.orEmpty(), key = { _, row -> row.title }) { index, row ->
 				// Keep the focused row at the top so the row above never peeks out under the billboard
+				androidx.compose.runtime.CompositionLocalProvider(LocalNxRowIndex provides index) {
 				Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { listState.animateScrollToItem(index) } }) {
 				when (row) {
-					is NxRowData.Seerr -> NxSeerrRow(row.title, row.items, onFocus = { hero = NxHero.Seerr(row.title, it) })
-					is NxRowData.Paged -> NxPagedRowView(row, onHero = { hero = it })
+					is NxRowData.Seerr -> NxSeerrRow(row.title, row.items, onFocus = { setHero(NxHero.Seerr(row.title, it)) })
+					is NxRowData.Top10 -> NxTop10RowView(row.title, row.items, onFocus = { setHero(NxHero.Seerr(row.title, it)) })
+					is NxRowData.Paged -> NxPagedRowView(row, onHero = { setHero(it) })
 					is NxRowData.Networks -> NxNetworksRowView(row.title)
 					is NxRowData.Local -> Column {
 						NxSectionTitle(row.title, Modifier.padding(start = Nx.Pad, bottom = 7.dp))
 						LazyRow(
+							state = nxRowState(row.title),
 							horizontalArrangement = Arrangement.spacedBy(12.dp),
 							contentPadding = PaddingValues(horizontal = Nx.Pad, vertical = 6.dp),
 						) {
-							items(row.items, key = { it.id }) { rowItem ->
+							itemsIndexed(row.items, key = { _, it -> it.id }) { cardIndex, rowItem ->
 								NxLandscapeCard(
 									item = rowItem,
 									meta = row.metaFor(rowItem),
-									onFocus = { hero = NxHero.Local(row.title, rowItem) },
+									modifier = Modifier.nxRestore(row.title, "l-${rowItem.id}", cardIndex),
+									onFocus = { setHero(NxHero.Local(row.title, rowItem)) },
 									onClick = {
 										if (row.playOnClick) NxNav.play(context, rowItem) else NxNav.details(rowItem)
 									},
@@ -482,9 +588,18 @@ internal fun NxRowsContent(emptyText: String, billboardTop: androidx.compose.ui.
 					}
 				}
 				}
+				}
 			}
 		}
 	}
+}
+
+/** Horizontal row state that starts where the user last was in this row. */
+@Composable
+fun nxRowState(rowTitle: String): androidx.compose.foundation.lazy.LazyListState {
+	val ctx = LocalNxRestore.current
+	val start = ((ctx?.screen?.rowScroll?.get(rowTitle) ?: 0) - 1).coerceAtLeast(0)
+	return rememberLazyListState(initialFirstVisibleItemIndex = start)
 }
 
 /** Billboard title size: big for short titles, smaller so long ones fit in two lines. */

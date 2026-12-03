@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -93,7 +95,10 @@ fun NxLibraryContent(
 	favoritesOnly: Boolean,
 	topPadding: Dp,
 	header: (@Composable () -> Unit)? = null,
+	topSignal: Int = 0,
 ) {
+	val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+	LaunchedEffect(topSignal) { if (topSignal > 0) gridState.scrollToItem(0) }
 	var sort by remember(title) { mutableStateOf(NxSort.RECENT) }
 	var unplayed by remember(title) { mutableStateOf(false) }
 	var items by remember(title) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
@@ -153,6 +158,7 @@ fun NxLibraryContent(
 		}
 
 		LazyVerticalGrid(
+			state = gridState,
 			columns = GridCells.Fixed(8),
 			horizontalArrangement = Arrangement.spacedBy(14.dp),
 			verticalArrangement = Arrangement.spacedBy(15.dp),
@@ -189,9 +195,19 @@ class NxLibraryFragment : Fragment() {
 			else -> emptyList()
 		}
 
+		var headerFocused by remember { mutableStateOf(false) }
+		var topSignal by remember { mutableIntStateOf(0) }
+		val backFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+		// Back: first to the header, then leave
+		androidx.activity.compose.BackHandler(enabled = !headerFocused) {
+			topSignal++
+			runCatching { backFocus.requestFocus() }
+		}
+
 		JellyfinTheme {
 			Box(Modifier.fillMaxSize().background(Nx.Bg)) {
 				NxLibraryContent(
+					topSignal = topSignal,
 					title = folder?.name ?: arguments?.getString("Title") ?: "Library",
 					parentId = folder?.id,
 					kinds = kinds,
@@ -202,9 +218,10 @@ class NxLibraryFragment : Fragment() {
 							verticalAlignment = Alignment.CenterVertically,
 							modifier = Modifier
 								.fillMaxWidth()
-								.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp),
+								.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp)
+								.onFocusChanged { headerFocused = it.hasFocus },
 						) {
-							NxBackPill(onClick = { NxNav.back() })
+							NxBackPill(onClick = { NxNav.back() }, modifier = Modifier.focusRequester(backFocus))
 							Spacer(Modifier.weight(1f))
 							NxBrand(22.sp)
 						}

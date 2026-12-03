@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,41 +89,58 @@ private fun List<SeerrTitle>.asSeerrCards(hideAvailable: Boolean = true) =
 internal fun NxPagedRowView(row: NxRowData.Paged, onHero: (NxHero) -> Unit) {
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
-	var cards by remember(row.title) { mutableStateOf<List<NxCard>?>(null) }
-	var page by remember(row.title) { mutableIntStateOf(0) }
-	var loading by remember(row.title) { mutableStateOf(false) }
-	var exhausted by remember(row.title) { mutableStateOf(false) }
+	val rowState = nxRowState(row.title)
+	var pendingFocus by remember { mutableStateOf<String?>(null) }
+	val loadFocus = remember { FocusRequester() }
 
-	fun loadNext() {
-		if (loading || exhausted) return
-		loading = true
+	fun loadNext(focusNew: Boolean) {
+		if (row.loading || row.exhausted) return
+		row.loading = true
 		scope.launch {
-			val next = row.load(page)
-			val existing = cards.orEmpty()
+			val next = row.load(row.page)
+			val existing = row.cards.orEmpty()
 			val seen = existing.map { it.key }.toSet()
 			val fresh = next.filter { it.key !in seen }
-			cards = existing + fresh
-			if (fresh.isEmpty()) exhausted = true
-			page += 1
-			loading = false
+			row.cards = existing + fresh
+			if (fresh.isEmpty()) row.exhausted = true
+			row.page += 1
+			row.loading = false
+			// Keep the cursor in this row: move it to the first newly loaded title
+			if (focusNew) pendingFocus = fresh.firstOrNull()?.key
 		}
 	}
 
-	LaunchedEffect(row.title) { if (cards == null) loadNext() }
+	LaunchedEffect(row) { if (row.cards == null) loadNext(focusNew = false) }
 
-	val list = cards ?: return
+	val list = row.cards ?: return
 	if (list.isEmpty()) return
+
+	LaunchedEffect(pendingFocus) {
+		val target = pendingFocus ?: return@LaunchedEffect
+		val index = list.indexOfFirst { it.key == target }
+		if (index >= 0) {
+			rowState.scrollToItem((index - 1).coerceAtLeast(0))
+			kotlinx.coroutines.delay(40)
+			runCatching { loadFocus.requestFocus() }
+		}
+		pendingFocus = null
+	}
 
 	Column {
 		NxSectionTitle(row.title, Modifier.padding(start = Nx.Pad, bottom = 7.dp))
 		LazyRow(
+			state = rowState,
 			horizontalArrangement = Arrangement.spacedBy(12.dp),
 			contentPadding = PaddingValues(horizontal = Nx.Pad, vertical = 6.dp),
 		) {
-			items(list, key = { it.key }) { card ->
+			itemsIndexed(list, key = { _, it -> it.key }) { index, card ->
+				val mod = Modifier
+					.nxRestore(row.title, card.key, index)
+					.let { if (card.key == pendingFocus) it.focusRequester(loadFocus) else it }
 				when (card) {
 					is NxCard.Local -> NxLandscapeCard(
 						item = card.item,
+						modifier = mod,
 						meta = if (row.playOnClick) card.item.continueMeta() else null,
 						onFocus = { onHero(NxHero.Local(row.title, card.item)) },
 						onClick = { if (row.playOnClick) NxNav.play(context, card.item) else NxNav.details(card.item) },
@@ -126,15 +148,25 @@ internal fun NxPagedRowView(row: NxRowData.Paged, onHero: (NxHero) -> Unit) {
 
 					is NxCard.Seerr -> NxSeerrCard(
 						card.title,
+						modifier = mod,
 						onFocus = { onHero(NxHero.Seerr(row.title, card.title)) },
 						onClick = { scope.launch { NxSeerrNav.open(card.title) } },
 					)
 				}
 			}
 			when (val end = row.endCard) {
-				is NxEndCard.SeeAll -> item(key = "end") { NxEndTile("See all", end.onClick) }
-				NxEndCard.LoadMore -> if (!exhausted) item(key = "end") {
-					NxEndTile(if (loading) "Loading…" else "Load more") { loadNext() }
+				is NxEndCard.SeeAll -> item(key = "end") {
+					NxEndTile("See all", Modifier.nxRestore(row.title, "end", list.size), end.onClick)
+				}
+				NxEndCard.LoadMore -> item(key = "end") {
+					NxEndTile(
+						when {
+							row.loading -> "Loading\u2026"
+							row.exhausted -> "That's everything"
+							else -> "Load more"
+						},
+						Modifier.nxRestore(row.title, "end", list.size),
+					) { loadNext(focusNew = true) }
 				}
 				NxEndCard.None -> Unit
 			}
@@ -143,8 +175,8 @@ internal fun NxPagedRowView(row: NxRowData.Paged, onHero: (NxHero) -> Unit) {
 }
 
 @Composable
-private fun NxEndTile(label: String, onClick: () -> Unit) {
-	NxFocusable(onClick = onClick) { focused ->
+private fun NxEndTile(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+	NxFocusable(onClick = onClick, modifier = modifier) { focused ->
 		Box(
 			contentAlignment = Alignment.Center,
 			modifier = Modifier
@@ -201,11 +233,15 @@ internal fun NxNetworksRowView(title: String) {
 	Column {
 		NxSectionTitle(title, Modifier.padding(start = Nx.Pad, bottom = 7.dp))
 		LazyRow(
+			state = nxRowState(title),
 			horizontalArrangement = Arrangement.spacedBy(12.dp),
 			contentPadding = PaddingValues(horizontal = Nx.Pad, vertical = 6.dp),
 		) {
-			items(nxNetworks, key = { it.id }) { network ->
-				NxFocusable(onClick = { navigation.navigate(Destinations.nxNetwork(network.id, network.name)) }) { focused ->
+			itemsIndexed(nxNetworks, key = { _, it -> it.id }) { index, network ->
+				NxFocusable(
+					onClick = { navigation.navigate(Destinations.nxNetwork(network.id, network.name)) },
+					modifier = Modifier.nxRestore(title, "n-${network.id}", index),
+				) { focused ->
 					Box(
 						contentAlignment = Alignment.Center,
 						modifier = Modifier
@@ -233,9 +269,17 @@ class NxNetworkFragment : Fragment() {
 		val name = remember { arguments?.getString("NetworkName").orEmpty() }
 		val backgroundService = koinInject<BackgroundService>()
 		LaunchedEffect(Unit) { backgroundService.clearBackgrounds() }
+		var headerFocused by remember { mutableStateOf(false) }
+		var topSignal by remember { mutableIntStateOf(0) }
+		val backFocus = remember { FocusRequester() }
+		// Back: first to the header, then leave the page
+		BackHandler(enabled = !headerFocused) {
+			topSignal++
+			runCatching { backFocus.requestFocus() }
+		}
 		JellyfinTheme {
 			Box(Modifier.fillMaxSize().background(Nx.Bg)) {
-				NxRowsContent(emptyText = "Nothing found for $name", billboardTop = 70.dp) {
+				NxRowsContent(emptyText = "Nothing found for $name", screenKey = "network/$id", billboardTop = 70.dp, topSignal = topSignal) {
 					listOfNotNull(
 						NxRowData.Paged("$name shows on your server", NxEndCard.LoadMore) { page ->
 							NxData.page(listOf(BaseItemKind.SERIES), page * 20, studio = name).asCards()
@@ -257,9 +301,10 @@ class NxNetworkFragment : Fragment() {
 					verticalAlignment = Alignment.CenterVertically,
 					modifier = Modifier
 						.fillMaxWidth()
-						.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp),
+						.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp)
+						.onFocusChanged { headerFocused = it.hasFocus },
 				) {
-					NxBackPill(onClick = { NxNav.back() })
+					NxBackPill(onClick = { NxNav.back() }, modifier = Modifier.focusRequester(backFocus))
 					Spacer(Modifier.width(16.dp))
 					Text(name, color = Nx.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
 					Spacer(Modifier.weight(1f))
@@ -273,13 +318,13 @@ class NxNetworkFragment : Fragment() {
 // ---- Movies / Shows tabs ----
 
 @Composable
-fun NxCategoryContent(kind: BaseItemKind) {
+fun NxCategoryContent(kind: BaseItemKind, topSignal: Int = 0) {
 	val context = LocalContext.current
 	val navigation = koinInject<NavigationRepository>()
 	val label = if (kind == BaseItemKind.SERIES) "Shows" else "Movies"
 	val seerrType = if (kind == BaseItemKind.SERIES) "tv" else "movie"
 
-	NxRowsContent(emptyText = "No ${label.lowercase()} in your library yet.") {
+	NxRowsContent(emptyText = "No ${label.lowercase()} in your library yet.", screenKey = "tab/${if (kind == BaseItemKind.SERIES) "SHOWS" else "MOVIES"}", topSignal = topSignal) {
 		val genres = NxData.topGenres(kind)
 		val seerr = NxSeerr.isConfigured(context)
 		listOf<NxRowData>(

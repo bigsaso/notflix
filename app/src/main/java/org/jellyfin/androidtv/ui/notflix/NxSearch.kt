@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +57,14 @@ fun NxSearchScreen(initialQuery: String?) {
 	val context = androidx.compose.ui.platform.LocalContext.current
 	val scope = androidx.compose.runtime.rememberCoroutineScope()
 	val firstKey = remember { FocusRequester() }
+	val backFocus = remember { FocusRequester() }
+	var headerFocused by remember { mutableStateOf(false) }
+	val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+	// Back: first to the header, then leave
+	androidx.activity.compose.BackHandler(enabled = !headerFocused) {
+		scope.launch { gridState.scrollToItem(0) }
+		runCatching { backFocus.requestFocus() }
+	}
 
 	LaunchedEffect(Unit) {
 		backgroundService.clearBackgrounds()
@@ -79,9 +88,10 @@ fun NxSearchScreen(initialQuery: String?) {
 			verticalAlignment = Alignment.CenterVertically,
 			modifier = Modifier
 				.fillMaxWidth()
-				.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp),
+				.padding(start = Nx.Pad, end = Nx.Pad, top = 22.dp)
+				.onFocusChanged { headerFocused = it.hasFocus },
 		) {
-			NxBackPill(onClick = { NxNav.back() })
+			NxBackPill(onClick = { NxNav.back() }, modifier = Modifier.focusRequester(backFocus))
 			Spacer(Modifier.weight(1f))
 			NxBrand(22.sp)
 		}
@@ -160,6 +170,7 @@ fun NxSearchScreen(initialQuery: String?) {
 			}
 			Text(title, color = Nx.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 11.dp))
 			LazyVerticalGrid(
+				state = gridState,
 				columns = GridCells.Fixed(5),
 				horizontalArrangement = Arrangement.spacedBy(14.dp),
 				verticalArrangement = Arrangement.spacedBy(15.dp),
